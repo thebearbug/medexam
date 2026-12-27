@@ -1,0 +1,34 @@
+[
+ {
+  "id": "builtin-waike",
+  "name": "外科学",
+  "subject": "外科学",
+  "description": "外科学（外科总论 + 各论，共8篇；题库无题型标记，按原顺序练习）",
+  "count": 8000,
+  "file": "waike.json"
+ },
+ {
+  "id": "builtin-neike",
+  "name": "内科学",
+  "subject": "内科学",
+  "description": "内科学（8大系统，按教材章节与题型整理）",
+  "count": 8678,
+  "file": "neike.json"
+ },
+ {
+  "id": "builtin-quanke",
+  "name": "全科医学概论",
+  "subject": "全科医学概论",
+  "description": "全科医学概论（按章节与题型整理）",
+  "count": 1328,
+  "file": "quanke.json"
+ },
+ {
+  "id": "builtin-shenjing",
+  "name": "神经病学",
+  "subject": "神经病学",
+  "description": "神经病学（第9版教材章节题库）",
+  "count": 2707,
+  "file": "shenjing.json"
+ }
+]

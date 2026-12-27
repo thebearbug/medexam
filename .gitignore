@@ -1,0 +1,30 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+.vite/
+
+# Local test / tooling profiles
+.eng-v13-profile/
+
+# E2E runtime artifacts (playwright profiles, logs, screenshots)
+e2e/.qa-*/
+e2e/.*.log
+e2e/.qa-*.log
+e2e/.*.png
+e2e/*.png
+
+# Local env & editors
+.env
+.env.local
+.DS_Store
+Thumbs.db
+*.local
+npm-debug.log*
+.idea/
+.vscode/
+*.swp
+
+# Android local build config (sdk path)
+android/local.properties

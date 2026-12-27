@@ -1,0 +1,30 @@
+const { chromium } = require('playwright-core');
+const fs = require('fs');
+(async () => {
+  const profile = 'e2e/.profile2';
+  fs.rmSync(profile, { recursive: true, force: true });
+  const ctx = await chromium.launchPersistentContext(profile, { executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true, viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, args: ['--no-sandbox'] });
+  const page = ctx.pages()[0] || await ctx.newPage();
+  const logs = [];
+  page.on('console', m => { if (m.type() === 'error') logs.push(`[console] ${m.text()}`); });
+  page.on('pageerror', e => logs.push('[pageerror] ' + e.message));
+  await page.goto('http://localhost:4173/#/banks', { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => !document.body.innerText.includes('正在准备内置题库') && document.body.innerText.includes('外科学'), { timeout: 60000 });
+  await page.waitForTimeout(500);
+  await page.goto('http://localhost:4173/#/bank/builtin-neike', { waitUntil: 'domcontentloaded' });
+  await page.waitForTimeout(1200);
+  await page.screenshot({ path: 'e2e/05-neike-top.png' });
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: 'e2e/05-neike-bottom.png' });
+  const body = await page.locator('body').innerText();
+  console.log('has 呼吸系统疾病:', body.includes('呼吸系统疾病'), 'has 支气管哮喘:', body.includes('支气管哮喘'));
+  // click 呼吸系统疾病 row (button containing the name)
+  await page.getByRole('button', { name: /呼吸系统疾病/ }).first().click();
+  await page.waitForTimeout(1000);
+  console.log('URL after click:', page.url());
+  await page.screenshot({ path: 'e2e/06-practice-setup.png' });
+  console.log('PRACTICE PAGE:/n' + (await page.locator('body').innerText()).slice(0, 1600));
+  console.log('LOGS', logs);
+  await ctx.close();
+})();

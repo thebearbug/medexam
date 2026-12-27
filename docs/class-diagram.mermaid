@@ -1,0 +1,320 @@
+%% 医考智练（MedExam）核心数据模型与模块类图
+%% 对应 docs/ARCHITECTURE.md §5 / §7
+
+classDiagram
+  direction LR
+
+  class BankFile {
+    +format: 'medexam-bank'
+    +version: 1
+    +id: string
+    +name: string
+    +subject: string
+    +description?: string
+    +builtin?: boolean
+    +chapterOrder?: string[]
+    +questions: BankFileQuestion[]
+  }
+
+  class BankFileQuestion {
+    +no: string
+    +type: ''|'A1'|'A2'|'A3'|'A4'|'B'|'X'|'J'
+    +kind?: 'choice'|'essay'
+    +stem: string
+    +options: string[]
+    +answer: string
+    +refAnswer?: string
+    +explanation?: string
+    +chapter: string[]
+    +difficulty?: number
+    +materialId?: string
+    +materialKind?: 'case'|'shared'
+    +materialText?: string
+    +sharedOptions?: string[]
+  }
+
+  class Question {
+    +key: string
+    +bankId: string
+    +order: number
+    +kind: 'choice'|'essay'
+    +type: string
+    +stem: string
+    +options: string[]
+    +answer: string
+    +chapter: string[]
+  }
+
+  class Bank {
+    +id: string
+    +name: string
+    +subject: string
+    +builtin?: boolean
+    +createdAt: number
+    +updatedAt: number
+    +qcount: number
+    +typeCounts: Record~string,number~
+    +chapterOrder?: string[]
+    +chapterCounts: Record~string,number~
+  }
+
+  class ProgressRow {
+    +key: string
+    +bankId: string
+    +attempts: number
+    +correctCount: number
+    +wrongCount: number
+    +lastSelected: string
+    +lastCorrect: boolean
+    +lastTs: number
+    +favorite: boolean
+    +favTs: number
+    +inWrong: boolean
+    +mastered: boolean
+  }
+
+  class Attempt {
+    +id?: number
+    +bankId: string
+    +key: string
+    +ts: number
+    +selected: string
+    +correct: boolean
+    +mode: PracticeMode
+    +durationMs: number
+  }
+
+  class Session {
+    +id: string
+    +bankId: string
+    +mode: PracticeMode
+    +filter: ScopeFilter
+    +signature: string
+    +items: string[]
+    +index: number
+    +answers: Record~string,SessionAnswer~
+    +exam?: ExamConfig
+    +deadlineAt?: number
+    +status: 'active'|'finished'|'abandoned'
+    +startedAt: number
+    +updatedAt: number
+    +finishedAt?: number
+    +elapsedMs: number
+    +result?: ExamResult
+  }
+
+  class SessionAnswer {
+    +selected: string
+    +correct: boolean|null
+    +ts: number
+    +selfRated?: boolean
+  }
+
+  class DailyRow {
+    +date: string
+    +attempts: number
+    +correct: number
+    +durationMs: number
+  }
+
+  class ScopeFilter {
+    +chapters?: string[]
+    +types?: string[]
+    +source?: 'all'|'wrong'|'fav'
+    +includeMastered?: boolean
+  }
+
+  class ExamConfig {
+    +count: number
+    +durationSec: number
+    +typeRatios?: Record~TypeCode,number~
+  }
+
+  class ExamResult {
+    +score: number
+    +correctCount: number
+    +total: number
+    +accuracy: number
+    +usedMs: number
+    +perType: Record~string,TypeStat~
+    +results: Record~string,boolean~
+  }
+
+  class Settings {
+    +activeBankId?: string
+    +fontSize: number
+    +autoNext: boolean
+    +autoShowExplain: boolean
+    +seededVersion?: string
+  }
+
+  class Sorter {
+    <<module>>
+    +TYPE_ORDER: string[]
+    +TYPE_LABEL: Record~string,string~
+    +detectBankTypeMode(qs) TypeMode
+    +sortWithinChapter(list) Question[]
+    +groupByChapter(qs, chapterOrder?) ChapterGroup[]
+    +sortScopeQuestions(qs, chapterOrder?) Question[]
+    +shuffle(list, rng?) T[]
+  }
+
+  class Scope {
+    <<module>>
+    +buildScopeQuestions(all, filter, progressByKey?) Question[]
+    +applyModeOrder(scope, mode, rng?) Question[]
+    +buildItemKeys(all, filter, mode, opts?) string[]
+    +scopeSignature(bankId, mode, filter, exam?) string
+  }
+
+  class SessionEngine {
+    <<module>>
+    +createOrResumeSession(bankId, mode, filter, opts?) Session
+    +getSession(id) Session
+    +saveSessionAnswer(id, key, selected, correct) Session
+    +setSessionIndex(id, index) void
+    +finishSession(id) Session
+    +abandonSession(id) void
+    +findResumableSession(bankId?) Session
+  }
+
+  class QuizEngine {
+    <<module>>
+    +submitAnswer(input) SubmitResult
+    +toggleFavorite(bankId, key) boolean
+    +markMastered(bankId, key, mastered) void
+    +removeWrong(bankId, key) void
+    +addWrong(bankId, key) void
+    +deleteBankCascade(bankId) void
+  }
+
+  class ExamEngine {
+    <<module>>
+    +drawExamQuestions(scope, cfg, rng?) Question[]
+    +examRemainingSec(s, now?) number
+    +isExamExpired(s, now?) boolean
+    +computeExamResult(s, qsMap) ExamResult
+    +submitExam(id) ExamResult
+  }
+
+  class StatsService {
+    <<module>>
+    +getGlobalOverview(bankId?) OverviewStats
+    +getBankStats(bankId) BankStats
+    +getDailyTrend(days, bankId?) DailyPoint[]
+    +getChapterStats(bankId) ChapterStat[]
+    +getTypeStats(bankId) TypeStat[]
+    +dateKey(ts?) string
+    +rebuildDaily() void
+  }
+
+  class Importer {
+    <<module>>
+    +guessColumnMap(headers) ColumnMap
+    +parseCsv(text) TableData
+    +parseXlsx(buf) TableData
+    +parseJsonAny(text) BankFile|BankFileQuestion[]
+    +rowsToQuestions(headers, rows, map, bankId) ParsedBank
+    +commitImport(parsed, opts) ImportSummary
+  }
+
+  class ImportIssue {
+    +row: number
+    +level: 'error'|'warn'
+    +field: string
+    +message: string
+  }
+
+  class Exporter {
+    <<module>>
+    +bankToRows(bank, questions) TableData
+    +exportBank(bankId, format) Blob
+  }
+
+  class BackupService {
+    <<module>>
+    +createBackup() BackupFile
+    +validateBackup(obj) ValidationResult
+    +restoreBackup(backup, mode) RestoreSummary
+  }
+
+  class FileService {
+    <<module>>
+    +saveBlobToDevice(filename, blob, mime) string
+    +pickFile(accept) FilePayload
+    +readTextFile(file) string
+  }
+
+  class RichText {
+    <<module>>
+    +escapeHtml(s) string
+    +renderRich(text) string
+    +sanitizeHtml(html) string
+    +rewriteImageSrc(html, baseUrl?) string
+  }
+
+  class SeedService {
+    <<module>>
+    +BUILTIN_BANKS: {id, file}[]
+    +seedBuiltinBanks(force?) SeedResult
+    +restoreBuiltinBanks() SeedResult
+  }
+
+  class BankAdmin {
+    <<module>>
+    +createBank(name, subject) Bank
+    +renameBank(id, name) void
+    +deleteBank(id) void
+    +recalcBankCache(id) void
+  }
+
+  class MedExamDB {
+    <<Dexie>>
+    +banks: Table~Bank~
+    +questions: Table~Question~
+    +progress: Table~ProgressRow~
+    +attempts: Table~Attempt~
+    +sessions: Table~Session~
+    +daily: Table~DailyRow~
+    +kv: Table~KvRow~
+  }
+
+  BankFile "1" --> "many" BankFileQuestion : questions
+  BankFileQuestion <|-- Question : 落库扩展 key/bankId/order
+  Bank "1" --> "many" Question : bankId
+  Question "1" --> "0..1" ProgressRow : key
+  ProgressRow "1" --> "many" Attempt : key 作答流水
+  Session "1" --> "many" SessionAnswer : answers[key]
+  Session --> ScopeFilter : filter
+  Session --> ExamConfig : exam
+  Session "1" --> "0..1" ExamResult : result
+  Session ..> Question : items: key[]
+  Bank "1" --> "many" DailyRow : 间接(attempts 聚合)
+
+  MedExamDB --> Bank
+  MedExamDB --> Question
+  MedExamDB --> ProgressRow
+  MedExamDB --> Attempt
+  MedExamDB --> Session
+  MedExamDB --> DailyRow
+  MedExamDB --> Settings
+
+  SessionEngine --> Scope : 生成 items
+  SessionEngine --> Sorter : 排序
+  SessionEngine --> MedExamDB : 读写会话
+  Scope --> Sorter
+  Scope --> ProgressRow : wrong/fav 来源
+  QuizEngine --> MedExamDB : 事务写 progress/attempts/daily
+  ExamEngine --> QuizEngine : 交卷一次性落库
+  ExamEngine --> SessionEngine
+  StatsService --> MedExamDB
+  Importer --> ImportIssue : 校验输出
+  Importer --> MedExamDB : commitImport
+  Importer --> BankAdmin : new bank / recalc
+  Exporter --> MedExamDB
+  BackupService --> MedExamDB
+  BackupService --> FileService
+  SeedService --> MedExamDB
+  SeedService --> BankFile : lazy import JSON
+  BankAdmin --> MedExamDB
+  BankAdmin --> SessionEngine : 级联删除会话

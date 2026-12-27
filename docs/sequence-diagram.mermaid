@@ -1,0 +1,138 @@
+%% 医考智练（MedExam）关键调用时序总图
+%% 对应 docs/ARCHITECTURE.md §8
+
+sequenceDiagram
+  autonumber
+  participant U as 用户
+  participant UI as 页面(React)
+  participant SS as core/session.ts
+  participant SC as core/scope.ts
+  participant SO as core/sorter.ts
+  participant EX as core/exam.ts
+  participant QZ as core/quiz.ts
+  participant AN as core/answer.ts
+  participant DB as Dexie(IndexedDB)
+
+  %% ---------- 1. 首次启动 seed ----------
+  Note over U,DB: 流程 1 · 首次启动 seed
+  UI->>DB: open('medexam') version(1) 建表
+  UI->>DB: kv.get('seededVersion')
+  alt 不存在
+    loop 4 个内置题库 lazy import JSON
+      UI->>UI: normalize(BankFile) 推断 kind / 大写答案
+      UI->>DB: transaction rw: bulkPut questions(500/块) + put bank(统计缓存)
+    end
+    UI->>DB: kv.put(seededVersion='1')
+    UI->>UI: 注入 --q-font-size, 渲染首页
+  else 已 seed
+    UI->>DB: useLiveQuery(getGlobalOverview)
+    DB-->>UI: overview
+  end
+
+  %% ---------- 2. 会话创建/恢复 ----------
+  Note over U,DB: 流程 2 · 练习设置 → 开始/继续练习
+  U->>UI: 选题型/章节/模式, 点开始练习
+  UI->>SS: createOrResumeSession(bankId, mode, filter, opts)
+  SS->>SS: sig = scopeSignature(bankId, mode, filter, exam)
+  SS->>DB: sessions.where('bankId').equals(bid).filter(active && signature===sig)
+  alt 命中 active 会话
+    SS-->>UI: 原 session (items/index/answers)
+  else 未命中
+    SS->>DB: questions.where('bankId').equals(bid) 按 order 升序
+    DB-->>SS: all[]
+    SS->>SC: buildItemKeys(all, filter, mode, opts)
+    SC->>SC: buildScopeQuestions: chapters 前缀 + types + source(wrong/fav)
+    SC->>SO: sortScopeQuestions(scope, chapterOrder)
+    SO-->>SC: 有序题集
+    alt mode==='random'
+      SC->>SO: shuffle(scope)
+      SO-->>SC: 打乱后的题集
+    else mode==='exam'
+      SC->>EX: drawExamQuestions(scope, examCfg)
+      EX-->>SC: 分层抽题结果
+    end
+    SC-->>SS: items: QKey[]
+    SS->>DB: sessions.put({items, index:0, answers:{}, status:'active', deadlineAt})
+    SS-->>UI: 新 session
+  end
+  UI->>UI: navigate('/quiz/'+session.id)
+
+  %% ---------- 3. 作答提交 ----------
+  Note over U,DB: 流程 3 · 作答提交（练习模式实时落库）
+  U->>UI: 点选项（仅选中）
+  U->>UI: 点「提交答案」
+  UI->>AN: isCorrect(selected, question.answer)
+  AN-->>UI: correct
+  UI->>SS: saveSessionAnswer(sid, key, selected, correct)
+  UI->>QZ: submitAnswer({bankId,key,selected,mode,durationMs,ts})
+  QZ->>DB: transaction rw(progress, attempts, daily)
+  QZ->>DB: progress.get(key)
+  QZ->>QZ: attempts+1, correctCount/wrongCount, lastSelected, lastCorrect, lastTs
+  alt correct === false
+    QZ->>QZ: inWrong=true, mastered=false
+  end
+  QZ->>DB: attempts.add({bankId,key,ts,selected,correct,mode,durationMs})
+  QZ->>DB: daily[dateKey(ts)] += {attempts, correct, durationMs}
+  DB-->>QZ: done
+  QZ-->>UI: {correct, progress}
+  UI->>UI: 标色 + RichText 展开解析 + 收藏状态
+  U->>UI: 点「下一题」
+  UI->>SS: setSessionIndex(sid, index+1)
+  SS->>DB: sessions.put(index)
+
+  %% ---------- 4. 模拟考交卷 ----------
+  Note over U,DB: 流程 4 · 模拟考 倒计时 → 交卷
+  UI->>EX: examRemainingSec(session) 每秒 tick
+  alt 倒计时归零
+    UI->>EX: submitExam(sid)
+  else 用户点交卷（二次确认 + 未答数提示）
+    UI->>EX: submitExam(sid)
+  end
+  EX->>DB: sessions.get(sid)
+  alt status==='finished'
+    EX-->>UI: 直接返回既有 result（幂等）
+  else 未交卷
+    EX->>DB: questions.bulkGet(items)
+    EX->>EX: 逐题判分（未答=错, 多选全对才得分）
+    EX->>QZ: 一次性写 progress/attempts(mode='exam')/daily
+    EX->>DB: transaction rw: put session{status:'finished', result, finishedAt}
+    EX-->>UI: ExamResult{score, correctCount, accuracy, usedMs, perType}
+    UI->>UI: navigate('/exam-result/'+sid)
+  end
+
+  %% ---------- 5. 错题/收藏 ----------
+  Note over U,DB: 流程 5 · 错题本与收藏夹
+  U->>UI: 收藏/取消收藏
+  UI->>QZ: toggleFavorite(bankId, key)
+  QZ->>DB: progress.put({favorite, favTs})
+  U->>UI: 错题页 标记已掌握
+  UI->>QZ: markMastered(bankId, key, true)
+  QZ->>DB: progress.put({mastered:true})
+  U->>UI: 错题页 删除
+  UI->>QZ: removeWrong(bankId, key)
+  QZ->>DB: progress.put({inWrong:false}) 保留 wrongCount
+
+  %% ---------- 6. 导入 ----------
+  Note over U,DB: 流程 6 · 题库导入
+  U->>UI: 选择 xlsx/csv/json
+  UI->>UI: parseXlsx / parseCsv / parseJsonAny
+  UI->>UI: guessColumnMap(headers) → ColumnMap(可手改)
+  UI->>UI: rowsToQuestions(headers, rows, map, bankId)
+  UI->>UI: issues 校验 + 前 20 题预览 + 统计
+  U->>UI: 确认导入(新建/追加 + skip|renumber)
+  UI->>UI: commitImport(parsed, opts)
+  UI->>DB: transaction rw(questions, banks)
+  UI->>DB: [bankId+no] 查重 → 跳过/重编号
+  UI->>DB: bulkPut(分块) + recalcBankCache(bankId)
+  UI->>UI: Toast{added, skipped, failed}
+
+  %% ---------- 7. 备份恢复 ----------
+  Note over U,DB: 流程 7 · 备份 / 恢复
+  U->>UI: 导出备份
+  UI->>DB: 全表读取 → BackupFile(version 1)
+  UI->>UI: files.saveBlobToDevice()（原生 Share，Web 下载）
+  U->>UI: 选择备份文件恢复
+  UI->>UI: validateBackup → 二次确认「将覆盖现有数据」
+  UI->>DB: 单 rw 事务覆盖全表（失败回滚）
+  UI->>DB: rebuildDaily() + recalcAllBankCache()
+  UI->>UI: 首页数值刷新
