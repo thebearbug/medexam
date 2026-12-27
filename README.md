@@ -2,6 +2,8 @@
 
 个人医学考试智能刷题平台：**Android App + 可离线运行的 Web 应用**。基于 React + TypeScript + Vite + Tailwind + Dexie(IndexedDB)，通过 Capacitor 打包为安卓 APK。所有题库、做题记录、错题、收藏都保存在本机数据库，离线可用，不依赖任何付费服务。
 
+- 在线体验（GitHub Pages）：<https://thebearbug.github.io/medexam/>（首次打开需加载约 31 MB 题库数据写入浏览器 IndexedDB，稍等几秒）
+- 源码仓库：<https://github.com/thebearbug/medexam>
 - 产品名：医考智练
 - Android 包名：`com.medexam.quiz`
 - 内置题库（4 科，共 20,713 题，约 32 MB JSON）：
@@ -115,6 +117,8 @@ npm run android:apk
 > 版本号说明：**应用内展示版本、`package.json`（1.1.0）与 APK（versionName 1.1 / versionCode 2）统一为 v1.1**（按用户要求）。README/文档中的 v1.2–v1.6 是内部需求迭代编号（对应各 PRD/ARCH/QA 文档），不代表应用版本号变化。应用完全离线，内置题库与图片都打进 APK 的 `assets/public/`。
 
 若换机器打包：安装 JDK 17 与 Android SDK（设置 `ANDROID_HOME` 或修改 `android/local.properties` 的 `sdk.dir`），移除/调整 `android/gradle.properties` 里的代理配置，执行 `npx cap sync android` 后用 Android Studio 打开 `android/` 或 `gradlew.bat assembleDebug`。
+
+> GitHub Pages 在线版由 `gh-pages` 分支发布（内容即 `npm run build` 的 `dist/` 产物）；更新线上版本时执行 `npm run build` 后把 `dist/` 推到 `gh-pages` 分支即可。
 
 ## 六、数据与已知限制
 
