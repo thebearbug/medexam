@@ -50,6 +50,34 @@ const {
   waitRedoState,
 } = H;
 
+/* v1.7 兼容（PRD §6 清单）：旧脚本按「URL 参数即全部选择 / 无 UI 记忆」断言；
+   每次 L.go 前清空本机 UI 记忆 medexam.ui.*，避免 v1.7 页面记忆影响旧基线。 */
+(() => {
+  if (typeof L === 'undefined' || !L || typeof L.go !== 'function' || L.go.__v17ui) return;
+  const raw = L.go.bind(L);
+  const wrapped = async (page, hash, waitMs) => {
+    try {
+      if (page && !page.isClosed()) {
+        await page.evaluate(() => {
+          try {
+            Object.keys(localStorage)
+              .filter((k) => k.startsWith('medexam.ui.'))
+              .forEach((k) => localStorage.removeItem(k));
+          } catch (e) {
+            /* ignore */
+          }
+        });
+      }
+    } catch (e) {
+      /* ignore */
+    }
+    return raw(page, hash, waitMs);
+  };
+  wrapped.__v17ui = true;
+  L.go = wrapped;
+})();
+
+
 const BANK = 'builtin-neike';
 const CH_A = '循环系统疾病 / 心血管神经症'; // 5 题 A1（单选）
 

@@ -21,14 +21,16 @@ import { AppShell } from '../components/AppShell';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState } from '../components/EmptyState';
 import { Sheet } from '../components/Sheet';
+import { ChapterTree } from '../components/ChapterTree';
 import { QuestionListItem } from '../components/QuestionListItem';
 import { ToggleRow } from '../components/Toggle';
 import { useToast } from '../components/Toast';
 import { useApp } from '../store/AppContext';
 import { getQuestionsByKeys, listBanks, listWrong } from '../db/repo';
-import { chapterKey, matchChapter } from '../core/chapters';
+import { buildChapterTree, matchChapter } from '../core/chapters';
 import { EmptyScopeError, createOrResumeSession } from '../core/session';
 import { markMastered, removeWrong } from '../core/quiz';
+import { readWrongFilterState, writeWrongFilterState } from '../core/uiMemory';
 import { TYPE_LABEL, TYPE_ORDER } from '../types/models';
 import type { ProgressRow, Question, ScopeFilter } from '../types/models';
 
@@ -84,6 +86,17 @@ export function WrongPage(): JSX.Element {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [banks, bankFilter]);
 
+  /**
+   * v1.7（C18）：按 bankFilter 分桶装载筛选记忆（切换题库不沿用上一个题库的章节 / 题型筛选）。
+   * 与上面的「题库记忆」effect 相互独立：首帧可能先按 'all' 装载再切到记忆题库（可接受）。
+   */
+  useEffect(() => {
+    const mem = readWrongFilterState(bankFilter);
+    setChapters(mem.chapters);
+    setTypes(mem.types);
+    setIncludeMastered(mem.includeMastered);
+  }, [bankFilter]);
+
   const rawEntries = useLiveQuery<WrongEntry[]>(async () => {
     const rows = await listWrong(bankFilter === 'all' ? undefined : bankFilter, includeMastered);
     if (rows.length === 0) return [];
@@ -101,6 +114,9 @@ export function WrongPage(): JSX.Element {
 
   const entries = rawEntries ?? [];
 
+  /** v1.7（C17）：错题章节树（与旧 chapterOptions 同一数据源：entries，不受 types 过滤影响） */
+  const wrongTree = useMemo(() => buildChapterTree(entries.map((e) => e.question)), [entries]);
+
   const bankMap = useMemo(() => {
     const m = new Map<string, string>();
     for (const b of banks ?? []) m.set(b.id, b.name);
@@ -110,17 +126,6 @@ export function WrongPage(): JSX.Element {
   const bankName = bankFilter === 'all' ? '全部题库' : bankMap.get(bankFilter) ?? '题库';
 
   // 可选筛选项（来自当前错题集合）
-  const chapterOptions = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const e of entries) {
-      const k = chapterKey(e.question.chapter);
-      m.set(k, (m.get(k) ?? 0) + 1);
-    }
-    return Array.from(m.entries())
-      .sort((a, b) => a[0].localeCompare(b[0], 'zh-Hans-CN'))
-      .map(([key, count]) => ({ key, count }));
-  }, [entries]);
-
   const typeOptions = useMemo(() => {
     const m = new Map<string, number>();
     for (const e of entries) {
@@ -162,18 +167,58 @@ export function WrongPage(): JSX.Element {
     });
   };
 
+  /** v1.7（C18）：把筛选态写回 `medexam.ui.wrong` 的当前 bankFilter 桶（未传字段沿用当前值） */
+  const persistFilter = (
+    patch: Partial<{ chapters: string[]; types: string[]; includeMastered: boolean }>,
+  ): void => {
+    writeWrongFilterState(bankFilter, {
+      chapters: patch.chapters ?? chapters,
+      types: patch.types ?? types,
+      includeMastered: patch.includeMastered ?? includeMastered,
+    });
+  };
+
   const toggleChapter = (key: string): void => {
-    setChapters((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
+    let next: string[];
+    if (chapters.includes(key)) {
+      next = chapters.filter((k) => k !== key);
+    } else {
+      // 祖先吸收（与刷题设置页同逻辑）：选中某节点即包含其全部子孙
+      const cleaned = chapters.filter(
+        (k) => !(k === key || k.startsWith(`${key} / `) || key.startsWith(`${k} / `)),
+      );
+      next = [...cleaned, key];
+    }
+    setChapters(next);
+    persistFilter({ chapters: next });
   };
 
   const toggleType = (type: string): void => {
-    setTypes((prev) => (prev.includes(type) ? prev.filter((t) => t !== type) : [...prev, type]));
+    const next = types.includes(type) ? types.filter((t) => t !== type) : [...types, type];
+    setTypes(next);
+    persistFilter({ types: next });
+  };
+
+  const applyIncludeMastered = (v: boolean): void => {
+    setIncludeMastered(v);
+    persistFilter({ includeMastered: v });
+  };
+
+  const applyTypes = (next: string[]): void => {
+    setTypes(next);
+    persistFilter({ types: next });
+  };
+
+  const applyChapters = (next: string[]): void => {
+    setChapters(next);
+    persistFilter({ chapters: next });
   };
 
   const clearFilter = (): void => {
     setChapters([]);
     setTypes([]);
     setIncludeMastered(false);
+    writeWrongFilterState(bankFilter, { chapters: [], types: [], includeMastered: false });
   };
 
   const selectedKeys = useMemo(() => {
@@ -337,7 +382,7 @@ export function WrongPage(): JSX.Element {
             {includeMastered ? (
               <span className="flex items-center gap-1 rounded-md bg-amber-50 px-2 py-1 text-amber-700">
                 含已掌握
-                <button type="button" aria-label="移除含已掌握" onClick={() => setIncludeMastered(false)}>
+                <button type="button" aria-label="移除含已掌握" onClick={() => applyIncludeMastered(false)}>
                   <X size={12} />
                 </button>
               </span>
@@ -549,7 +594,7 @@ export function WrongPage(): JSX.Element {
               label="包含已掌握的错题"
               desc="开启后已标记「已掌握」的错题也会显示与参与练习"
               checked={includeMastered}
-              onChange={setIncludeMastered}
+              onChange={applyIncludeMastered}
             />
           </div>
 
@@ -557,7 +602,7 @@ export function WrongPage(): JSX.Element {
             <div className="mb-1.5 flex items-center justify-between">
               <span className="text-[13px] font-semibold text-slate-700">题型</span>
               {types.length > 0 ? (
-                <button type="button" onClick={() => setTypes([])} className="text-[12px] text-primary-600">
+                <button type="button" onClick={() => applyTypes([])} className="text-[12px] text-primary-600">
                   不限
                 </button>
               ) : null}
@@ -592,38 +637,21 @@ export function WrongPage(): JSX.Element {
             <div className="mb-1.5 flex items-center justify-between">
               <span className="text-[13px] font-semibold text-slate-700">章节</span>
               {chapters.length > 0 ? (
-                <button type="button" onClick={() => setChapters([])} className="text-[12px] text-primary-600">
+                <button type="button" onClick={() => applyChapters([])} className="text-[12px] text-primary-600">
                   不限
                 </button>
               ) : null}
             </div>
-            {chapterOptions.length === 0 ? (
-              <p className="text-[12px] text-slate-400">暂无可选章节</p>
-            ) : (
-              <div className="space-y-1.5">
-                {chapterOptions.map((o) => {
-                  const on = chapters.includes(o.key);
-                  return (
-                    <button
-                      key={o.key}
-                      type="button"
-                      onClick={() => toggleChapter(o.key)}
-                      className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition active:scale-[0.99] ${
-                        on
-                          ? 'border-primary-300 bg-primary-50 text-primary-700'
-                          : 'border-slate-200 bg-white text-slate-600'
-                      }`}
-                    >
-                      <span className="min-w-0 truncate text-[13px]">{o.key}</span>
-                      <span className="flex shrink-0 items-center gap-1.5 text-[11px] text-slate-400">
-                        {o.count}
-                        {on ? <Check size={14} className="text-primary-600" /> : null}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+            {/* v1.7（C17）：章节区改为层级树（默认只展开一级；右列自动渲染「含子孙」题数徽标） */}
+            <ChapterTree
+              nodes={wrongTree}
+              selectable
+              selectedKeys={chapters}
+              onToggle={(node) => toggleChapter(node.key)}
+              defaultExpandDepth={0}
+              focusKeys={chapters}
+              emptyText="暂无可选章节"
+            />
           </div>
         </div>
       </Sheet>

@@ -20,6 +20,7 @@ import { Check, ChevronDown, ChevronRight, Folder, FolderOpen } from 'lucide-rea
 import type { ChapterNode } from '../core/chapters';
 import type { ChapterProgressStat } from '../core/chapterProgress';
 import { ancestorKeysOfMany, centeredScrollTop, pickFocusKey } from '../core/chapterFocus';
+import { readExpandState, writeExpandState } from '../core/uiMemory';
 
 /** 最近的可滚动祖先（overflowY 为 auto/scroll 且内容确实溢出）；找不到 → null */
 function findScrollableAncestor(el: HTMLElement | null): HTMLElement | null {
@@ -53,6 +54,16 @@ export interface ChapterTreeProps {
    * （即只按 defaultExpandDepth 展开）。
    */
   focusKeys?: string[];
+  /**
+   * v1.7：非空时把展开态持久化到 `medexam.ui.bankDetail.<persistKey>`（只有题库详情页传）。
+   * 未传 ⇒ 行为与 v1.6 完全等价。
+   */
+  persistKey?: string;
+  /**
+   * v1.7：挂载时是否从记忆恢复展开态。
+   * true = 应用内 POP 返回（`useRestoreOnPop()`）；false = 首次 / 整页加载 / 前进，按 defaultExpandDepth。
+   */
+  restoreOnMount?: boolean;
 }
 
 /**
@@ -135,8 +146,12 @@ export function ChapterTree({
   showStats = false,
   emptyText = '暂无章节',
   focusKeys = [],
+  persistKey,
+  restoreOnMount = false,
 }: ChapterTreeProps): JSX.Element {
-  const [override, setOverride] = useState<Record<string, boolean>>({});
+  const [override, setOverride] = useState<Record<string, boolean>>(() =>
+    persistKey && restoreOnMount ? readExpandState(persistKey) : {},
+  );
   /** v1.6：用户是否手动点过箭头（true 后自动展开/定位不再回弹） */
   const [touched, setTouched] = useState(false);
   /** v1.6：本次挂载是否已应用过自动定位（「挂载后数据就绪解析一次」的一次性 latch） */
@@ -155,6 +170,25 @@ export function ChapterTree({
   );
   const focusKey = useMemo(() => pickFocusKey(focusKeys), [focusSig]);
   const nodeCount = nodes?.length ?? 0;
+
+  /**
+   * v1.7：展开态持久化（仅当传入 persistKey）。
+   * `firstWriteRef` 保证首帧不写盘 —— 否则整页加载（restoreOnMount=false）会用 `{}` 覆盖记忆，
+   * 使后续应用内返回（POP）的恢复失效；`everNonEmptyRef` 进一步保证「空 override 永不覆盖已有记忆」。
+   */
+  const firstWriteRef = useRef(true);
+  const everNonEmptyRef = useRef(false);
+  useEffect(() => {
+    if (!persistKey) return;
+    if (Object.keys(override).length > 0) everNonEmptyRef.current = true;
+    if (firstWriteRef.current && !restoreOnMount) {
+      firstWriteRef.current = false;
+      return;
+    }
+    firstWriteRef.current = false;
+    if (!everNonEmptyRef.current) return; // 纯空态（无任何用户操作 / 无恢复内容）→ 不覆盖已有记忆
+    writeExpandState(persistKey, override);
+  }, [persistKey, override, restoreOnMount]);
 
   /**
    * v1.6：一次性自动展开祖先 + 居中滚动定位。
@@ -322,7 +356,10 @@ export function ChapterTree({
               {showStats ? (
                 <ChapterStatColumn statKey={node.key} name={node.name} stat={stat} />
               ) : (
-                <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-500">
+                <span
+                  data-node-count={node.count}
+                  className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-500"
+                >
                   {node.count}
                 </span>
               )}

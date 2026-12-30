@@ -11,6 +11,7 @@ import { Stethoscope } from 'lucide-react';
 import { AppProvider } from './store/AppContext';
 import { ToastProvider } from './components/Toast';
 import { useAppBack } from './hooks/useAppBack';
+import { useScrollMemory } from './hooks/useScrollMemory';
 import { useAutoBackupLifecycle } from './hooks/useAutoBackup';
 import { getSeededVersion, seedBuiltinBanks, type SeedProgress } from './core/seed';
 import { dbReady } from './db/db';
@@ -92,6 +93,8 @@ function SplashScreen({
 /** 路由表（§11） */
 function AppRoutes(): JSX.Element {
   useAppBack();
+  // v1.7：全局滚动记忆 / 恢复（HASH 路由下 location.key 语义同样成立）
+  useScrollMemory();
   return (
     <Routes>
       <Route path="/" element={<HomePage />} />

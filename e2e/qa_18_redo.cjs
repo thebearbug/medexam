@@ -62,6 +62,44 @@ const {
   todayKey,
 } = H;
 
+/* v1.7 兼容（PRD §6 清单 / ARCH §13.2）：旧脚本按「URL 参数即全部选择 / 无 UI 记忆」断言。
+   uiMemory 读顺序 = localStorage → 进程内镜像（mirror）→ 默认；同会话内只删 localStorage 不会清掉 mirror，
+   因此这里把 medexam.ui.* 改写成「中性记忆」（practice: 全章/全题型/顺序；bankDetail/scroll/wrong: {}），
+   等价于旧版「无记忆」基线，且对同一 JS 上下文立即生效。 */
+(() => {
+  if (typeof L === 'undefined' || !L || typeof L.go !== 'function' || L.go.__v17ui) return;
+  const raw = L.go.bind(L);
+  const wrapped = async (page, hash, waitMs) => {
+    try {
+      if (page && !page.isClosed()) {
+        await page.evaluate(() => {
+          try {
+            const ls = window.localStorage;
+            const keys = [];
+            for (let i = 0; i < (ls.length || 0); i += 1) keys.push(ls.key(i));
+            for (const k of keys) {
+              if (!k || !k.startsWith('medexam.ui.')) continue;
+              if (k.startsWith('medexam.ui.practice.')) {
+                ls.setItem(k, '{"chapters":[],"types":[],"mode":"seq"}');
+              } else if (k.startsWith('medexam.ui.bankDetail.')) {
+                ls.setItem(k, '{}');
+              } else if (k === 'medexam.ui.wrong' || k === 'medexam.ui.scroll') {
+                ls.setItem(k, '{}');
+              } else {
+                ls.removeItem(k);
+              }
+            }
+          } catch (e) { /* ignore */ }
+        });
+      }
+    } catch (e) { /* ignore */ }
+    return raw(page, hash, waitMs);
+  };
+  wrapped.__v17ui = true;
+  L.go = wrapped;
+})();
+
+
 const BASE = L.BASE;
 const BANK = 'builtin-neike';
 const BANK_NAME = '内科学';
@@ -235,11 +273,11 @@ function walkFiles(dir, out = []) {
 function staticVersionChecks(R) {
   const root = path.resolve(__dirname, '..');
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  R.eq('V13-V1 package.json version = 1.1.0', pkg.version, '1.1.0');
+  R.eq('V13-V1 package.json version = 1.3.0', pkg.version, '1.3.0');
 
   const models = fs.readFileSync(path.join(root, 'src/types/models.ts'), 'utf8');
   const m = /export const APP_VERSION\s*=\s*'([^']+)'/.exec(models);
-  R.eq('V13-V2 models.ts APP_VERSION = v1.1', m && m[1], 'v1.1');
+  R.eq('V13-V2 models.ts APP_VERSION = v1.3', m && m[1], 'v1.3');
 
   const prof = fs.readFileSync(path.join(root, 'src/pages/ProfilePage.tsx'), 'utf8');
   R.ok(
@@ -273,8 +311,8 @@ function staticVersionChecks(R) {
   if (fs.existsSync(gradlePath)) {
     const g = fs.readFileSync(gradlePath, 'utf8');
     R.ok(
-      'V13-V6 android/app/build.gradle versionCode 2 / versionName "1.1"',
-      /versionCode\s+2\b/.test(g) && /versionName\s+"1\.1"/.test(g),
+      'V13-V6 android/app/build.gradle versionCode 3 / versionName "1.3"',
+      /versionCode\s+3\b/.test(g) && /versionName\s+"1\.3"/.test(g),
       (g.match(/versionCode[^\n]*|versionName[^\n]*/g) || []).join(' | '),
     );
   } else {
@@ -308,10 +346,10 @@ function staticVersionChecks(R) {
     await L.go(page, '/profile', 1000);
     const body = await page.locator('body').innerText();
     const rowAbout = await menuRow(page, '关于医考智练');
-    R.ok('V13-V7 我的页「关于医考智练」菜单行 desc = 版本 v1.1', !!rowAbout && rowAbout.spans.includes('版本 v1.1'), JSON.stringify(rowAbout && rowAbout.spans));
+    R.ok('V13-V7 我的页「关于医考智练」菜单行 desc = 版本 v1.3', !!rowAbout && rowAbout.spans.includes('版本 v1.3'), JSON.stringify(rowAbout && rowAbout.spans));
     R.ok(
-      'V13-V8 我的页页脚 = 医考智练 v1.1 · 离线刷题 · 数据本地存储',
-      body.includes('医考智练 v1.1 · 离线刷题 · 数据本地存储'),
+      'V13-V8 我的页页脚 = 医考智练 v1.3 · 离线刷题 · 数据本地存储',
+      body.includes('医考智练 v1.3 · 离线刷题 · 数据本地存储'),
       (body.match(/医考智练[^\n]*/) || [''])[0],
     );
     R.ok('V13-V9 我的页无 1.0.0 / v1.0.0 残留', !/1\.0\.0/.test(body), (body.match(/[^\n]*1\.0\.0[^\n]*/) || [''])[0]);
@@ -322,7 +360,7 @@ function staticVersionChecks(R) {
       JSON.stringify(rowSet && rowSet.spans),
     );
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-    await R.shot(page, '15-profile-footer-v1.1');
+    await R.shot(page, '15-profile-footer-v1.3');
 
     await clickMenuRow(page, '关于医考智练');
     const dlg = await dialogText(page);
@@ -335,9 +373,9 @@ function staticVersionChecks(R) {
       };
     });
     R.ok('V13-V11 「关于医考智练」弹窗标题 = 关于医考智练', aboutMsg.title === '关于医考智练', String(aboutMsg.title));
-    R.eq('V13-V12 关于弹窗消息首行 = 版本 v1.1', aboutMsg.firstLine, '版本 v1.1');
-    R.ok('V13-V13 关于弹窗含「版本 v1.1」且无 1.0.0', /版本 v1\.1/.test(dlg) && !/1\.0\.0/.test(dlg));
-    await R.shot(page, '16-about-version-v1.1');
+    R.eq('V13-V12 关于弹窗消息首行 = 版本 v1.3', aboutMsg.firstLine, '版本 v1.3');
+    R.ok('V13-V13 关于弹窗含「版本 v1.3」且无 1.0.0', /版本 v1\.3/.test(dlg) && !/1\.0\.0/.test(dlg));
+    await R.shot(page, '16-about-version-v1.3');
     await clickDialogBtn(page, '知道了', { wait: 400 });
   });
 

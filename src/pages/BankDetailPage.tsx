@@ -24,6 +24,7 @@ import { Sheet } from '../components/Sheet';
 import { Dialog } from '../components/Dialog';
 import { EmptyState } from '../components/EmptyState';
 import { useToast } from '../components/Toast';
+import { useRestoreOnPop } from '../hooks/useScrollMemory';
 import { buildChapterTree, chapterKey } from '../core/chapters';
 import { detectBankTypeMode } from '../core/sorter';
 import { getBankStats, getTypeStats } from '../core/stats';
@@ -68,6 +69,8 @@ export function BankDetailPage(): JSX.Element {
 
   const loading = bank === undefined || questions === undefined;
   const notFound = bank === null;
+  /** v1.7：仅「应用内 POP 返回」时恢复章节树展开态（整页加载 / 前进 → 默认全折叠） */
+  const restoreOnPop = useRestoreOnPop();
 
   const goChapter = (key: string): void => {
     navigate(`/practice/${bankId}?chapter=${encodeURIComponent(key)}`);
@@ -296,6 +299,8 @@ export function BankDetailPage(): JSX.Element {
                     statMap={statMap}
                     showStats
                     defaultExpandDepth={0}
+                    persistKey={bankId}
+                    restoreOnMount={restoreOnPop}
                   />
                 </div>
               )}

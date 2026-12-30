@@ -6,13 +6,13 @@ import { APP_VERSION } from '../../types/models';
 const root = (rel: string): string => fileURLToPath(new URL(`../../../${rel}`, import.meta.url));
 
 describe('版本号一致性', () => {
-  it('APP_VERSION 为 v1.1（带 v、无补丁号）', () => {
-    expect(APP_VERSION).toBe('v1.1');
+  it('APP_VERSION 为 v1.3（带 v、无补丁号）', () => {
+    expect(APP_VERSION).toBe('v1.3');
   });
 
-  it('package.json version 与 APP_VERSION 对应（1.1.0）', () => {
+  it('package.json version 与 APP_VERSION 对应（1.3.0）', () => {
     const pkg = JSON.parse(readFileSync(root('package.json'), 'utf8')) as { version: string };
-    expect(pkg.version).toBe('1.1.0');
+    expect(pkg.version).toBe('1.3.0');
     expect(`${APP_VERSION.slice(1)}.0`).toBe(pkg.version);
   });
 

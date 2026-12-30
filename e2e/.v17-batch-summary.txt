@@ -1,0 +1,51 @@
+[11:46:18] START qa_18_redo
+[11:48:39] END   qa_18_redo exit=0
+[11:48:39] START qa_21_wrong_filter
+[11:49:42] END   qa_21_wrong_filter exit=0
+[11:49:42] START qa_05_wrong
+[11:52:43] END   qa_05_wrong exit=1
+[11:52:43] START qa_19_mode_switch
+[11:53:49] END   qa_19_mode_switch exit=0
+[11:53:49] START qa_20_shared_progress
+[11:56:06] END   qa_20_shared_progress exit=0
+[11:56:06] START qa_22_redo_grey
+[11:56:25] END   qa_22_redo_grey exit=0
+[11:56:25] START qa_23_chapter_progress
+[11:58:33] END   qa_23_chapter_progress exit=0
+[11:58:33] START qa_24_v16_sync
+[11:59:57] END   qa_24_v16_sync exit=0
+[11:59:58] START qa_25_v16_chapter_focus
+[12:00:34] END   qa_25_v16_chapter_focus exit=0
+[12:00:34] START qa_26_v16_recent_label
+[12:01:26] END   qa_26_v16_recent_label exit=0
+reset {"ok":true} profile=E:/AI Work platform/考试宝导出/medexam/e2e/.qa-v11-run
+[12:01:28] RESET .qa-v11-run exit=0
+[12:01:28] START qa_14_recite
+[12:02:35] END   qa_14_recite exit=0
+reset {"ok":true} profile=E:/AI Work platform/考试宝导出/medexam/e2e/.qa-v11-run
+[12:02:36] RESET .qa-v11-run exit=0
+[12:02:36] START qa_15_quick
+[12:03:56] END   qa_15_quick exit=0
+reset {"ok":true} profile=E:/AI Work platform/考试宝导出/medexam/e2e/.qa-v11-run
+[12:03:58] RESET .qa-v11-run exit=0
+[12:03:58] START qa_16_bankdetail
+[12:04:38] END   qa_16_bankdetail exit=0
+reset {"ok":true} profile=E:/AI Work platform/考试宝导出/medexam/e2e/.qa-v11-run
+[12:04:40] RESET .qa-v11-run exit=0
+[12:04:40] START qa_reg_v11_regression
+[12:05:42] END   qa_reg_v11_regression exit=0
+reset {"ok":true} profile=E:/AI Work platform/考试宝导出/medexam/e2e/.qa-v11-run
+[12:05:44] RESET .qa-v11-run exit=0
+[12:05:44] START qa_reg_v11_timing
+[12:06:02] END   qa_reg_v11_timing exit=0
+[12:06:02] START qa_17_auto_backup
+[12:07:26] END   qa_17_auto_backup exit=0
+[12:07:26] START qa_17b_migrate
+[12:07:46] END   qa_17b_migrate exit=0
+[12:07:46] START qa_12_persist_layout
+[12:09:21] END   qa_12_persist_layout exit=0
+[12:09:21] START qa_13_abandon
+[12:09:30] END   qa_13_abandon exit=0
+[12:09:31] START qa_desktop
+[12:09:40] END   qa_desktop exit=0
+[12:09:40] BATCH DONE

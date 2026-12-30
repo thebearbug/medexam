@@ -183,8 +183,15 @@ function readState() {
   })();
 }
 
-/** 启动快刷 / 背题会话 */
+/** 启动快刷 / 背题会话（v1.7：先清 medexam.ui.*，避免页面记忆改变参数字段含义） */
 async function startMode(page, query) {
+  await page.evaluate(() => {
+    try {
+      Object.keys(localStorage)
+        .filter((k) => k.startsWith('medexam.ui.'))
+        .forEach((k) => localStorage.removeItem(k));
+    } catch (e) { /* ignore */ }
+  });
   await hashTo(page, `/practice/builtin-neike?${query}`, 1300);
   await L.clickBtn(page, /开始练习|继续练习/, { wait: 1700 });
   return page.evaluate(() => (location.hash.split('/quiz/')[1] || '').split('?')[0]);

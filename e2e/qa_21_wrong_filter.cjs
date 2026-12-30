@@ -34,6 +34,44 @@ const {
   progressRows,
 } = H;
 
+/* v1.7 兼容（PRD §6 清单 / ARCH §13.2）：旧脚本按「URL 参数即全部选择 / 无 UI 记忆」断言。
+   uiMemory 读顺序 = localStorage → 进程内镜像（mirror）→ 默认；同会话内只删 localStorage 不会清掉 mirror，
+   因此这里把 medexam.ui.* 改写成「中性记忆」（practice: 全章/全题型/顺序；bankDetail/scroll/wrong: {}），
+   等价于旧版「无记忆」基线，且对同一 JS 上下文立即生效。 */
+(() => {
+  if (typeof L === 'undefined' || !L || typeof L.go !== 'function' || L.go.__v17ui) return;
+  const raw = L.go.bind(L);
+  const wrapped = async (page, hash, waitMs) => {
+    try {
+      if (page && !page.isClosed()) {
+        await page.evaluate(() => {
+          try {
+            const ls = window.localStorage;
+            const keys = [];
+            for (let i = 0; i < (ls.length || 0); i += 1) keys.push(ls.key(i));
+            for (const k of keys) {
+              if (!k || !k.startsWith('medexam.ui.')) continue;
+              if (k.startsWith('medexam.ui.practice.')) {
+                ls.setItem(k, '{"chapters":[],"types":[],"mode":"seq"}');
+              } else if (k.startsWith('medexam.ui.bankDetail.')) {
+                ls.setItem(k, '{}');
+              } else if (k === 'medexam.ui.wrong' || k === 'medexam.ui.scroll') {
+                ls.setItem(k, '{}');
+              } else {
+                ls.removeItem(k);
+              }
+            }
+          } catch (e) { /* ignore */ }
+        });
+      }
+    } catch (e) { /* ignore */ }
+    return raw(page, hash, waitMs);
+  };
+  wrapped.__v17ui = true;
+  L.go = wrapped;
+})();
+
+
 const BANK = 'builtin-neike';
 const CH_A = '循环系统疾病 / 心血管神经症'; // 5 题 A1
 const CH_B = '呼吸系统疾病 / 绪论'; // 2 题 A1
@@ -233,8 +271,8 @@ const newToastCount = async (page) => (await readToasts(page)).length;
   await L.waitText(page, /今日已答/, 20000);
   const distInfo = await page.evaluate(() => [...document.querySelectorAll('script[src]')].map((s) => s.getAttribute('src')));
   R.info(`被测 dist 脚本：${JSON.stringify(distInfo)}`);
-  // v1.6 基线调整：仅换构建标识（v1.5 index-CSs3tugN.js → v1.6 index-AjQOB5Da.js），不涉产品行为
-  R.ok('V14W-0 被测构建为当前构建 dist（v1.6：index-AjQOB5Da.js）[v1.5 阶段为 index-CSs3tugN.js，构建升级仅换构建标识，不涉产品行为]', JSON.stringify(distInfo).includes('index-AjQOB5Da.js'), JSON.stringify(distInfo));
+  // v1.6 基线调整：仅换构建标识（v1.5 index-CSs3tugN.js → v1.6 index-AjQOB5Da.js → v1.7 index-B3_VKqAn.js），不涉产品行为
+  R.ok('V14W-0 被测构建为当前构建 dist（v1.7：index-B3_VKqAn.js）[v1.5 阶段为 index-CSs3tugN.js，构建升级仅换构建标识，不涉产品行为]', JSON.stringify(distInfo).includes('index-B3_VKqAn.js'), JSON.stringify(distInfo));
 
   /* ================================================================ */
   /* S1 5 题顺序会话：3 对 2 错（错题为第 3、5 题）                      */
@@ -316,9 +354,9 @@ const newToastCount = async (page) => (await readToasts(page)).length;
   });
 
   /* ================================================================ */
-  /* S4 筛选态点题号跳题 + 上一题/下一题仍按全部题目遍历（PRD 17）        */
+  /* S4 筛选态点题号跳题 + 上一题/下一题走错题集合（v1.7 导航口径）       */
   /* ================================================================ */
-  await R.section('S4 筛选态跳题与全量遍历', async () => {
+  await R.section('S4 筛选态跳题与错题集合导航', async () => {
     const jr = await page.evaluate(() => {
       const d = [...document.querySelectorAll('[role="dialog"]')].pop();
       if (!d) return { ok: false, reason: 'no-sheet' };
@@ -335,12 +373,29 @@ const newToastCount = async (page) => (await readToasts(page)).length;
 
     const pv = await clickBottom(page, '上一题', { wait: 750 });
     const q2 = await curQuiz(page);
-    R.ok('V14W-4.2 「上一题」按全部题目顺序走：到第 2 题（index=1，该题答对、不在筛选集合内）', pv.ok === true && !!q2 && q2.index === 1, JSON.stringify({ pv, idx: q2 && q2.index }));
+    R.ok('V14W-4.2 「上一题」在错题集合首项（第 3 题，prevIdx=-1）时禁用，仍停在第 3 题', pv.ok === false && pv.reason === 'disabled' && !!q2 && q2.index === 2, JSON.stringify({ pv, idx: q2 && q2.index }));
 
     const nx1 = await clickBottom(page, '下一题', { wait: 750 });
-    const nx2 = await clickBottom(page, '下一题', { wait: 750 });
     const q3 = await curQuiz(page);
-    R.ok('V14W-4.3 连续「下一题」按全部题目顺序走：index 1→2→3（第 4 题，答对、不在筛选集合内）', nx1.ok === true && nx2.ok === true && !!q3 && q3.index === 3, JSON.stringify({ nx1: nx1.ok, nx2: nx2.ok, idx: q3 && q3.index }));
+    R.ok('V14W-4.3 「下一题」按错题集合走：第 3 题 → 第 5 题（index 2 → 4，跳过已答对的第 4 题）', nx1.ok === true && !!q3 && q3.index === 4, JSON.stringify({ nx1: nx1.ok, idx: q3 && q3.index }));
+
+    const nextLast = await page.evaluate(() => {
+      const b = document.querySelector('[data-action="next"]');
+      return b ? { text: (b.innerText || '').replace(/\s+/g, ' ').trim(), disabled: !!b.disabled } : null;
+    });
+    R.ok('V14W-4.4 末题（第 5 题）按钮文案「完成练习」且可用（isLast 时不因 onlyWrong 禁用）', !!nextLast && nextLast.text === '完成练习' && nextLast.disabled === false, JSON.stringify(nextLast));
+
+    const pv2 = await clickBottom(page, '上一题', { wait: 750 });
+    const q4 = await curQuiz(page);
+    R.ok('V14W-4.5 末题点「上一题」按错题集合回退：第 5 题 → 第 3 题（index 4 → 2）', pv2.ok === true && !!q4 && q4.index === 2, JSON.stringify({ pv2, idx: q4 && q4.index }));
+
+    // 关闭只看错题后，全量 ±1 导航恢复：第 3 题 → 第 4 题（为后续 S5/S6 复原原始基线 index=3）
+    await openSheet(page);
+    const off = await clickChip(page);
+    await closeSheet(page);
+    const nx2 = await clickBottom(page, '下一题', { wait: 750 });
+    const q5 = await curQuiz(page);
+    R.ok('V14W-4.6 关闭只看错题后「下一题」恢复全量顺序：第 3 题 → 第 4 题（index 2 → 3）', off.ok === true && nx2.ok === true && !!q5 && q5.index === 3, JSON.stringify({ off: off.ok, nx2: nx2.ok, idx: q5 && q5.index }));
   });
 
   /* ================================================================ */
@@ -349,9 +404,17 @@ const newToastCount = async (page) => (await readToasts(page)).length;
   await R.section('S5 关开保留 + 切回全部', async () => {
     await openSheet(page);
     let f = await filterInfo(page);
-    R.ok('V14W-5.1 关掉答题卡再打开：onlyWrong 保留开启（aria=true），宫格仍只有 3、5', f.aria === 'true' && f.grid.count === 2 && f.grid.labels.join(',') === '3,5', JSON.stringify({ aria: f.aria, labels: f.grid.labels }));
+    R.ok('V14W-5.0 重开答题卡：只看错题为关闭态（aria=false、全量 5 个题号 1..5）', f.aria === 'false' && f.grid.count === 5 && f.grid.labels.join(',') === '1,2,3,4,5', JSON.stringify({ aria: f.aria, labels: f.grid.labels }));
+    const on = await clickChip(page);
+    f = await filterInfo(page);
+    R.ok('V14W-5.1 点 chip 开启只看错题：aria=true、宫格只 3、5 两题', on.ok === true && f.aria === 'true' && f.grid.count === 2 && f.grid.labels.join(',') === '3,5', JSON.stringify({ aria: f.aria, labels: f.grid.labels }));
     R.ok('V14W-5.2 当前题为第 4 题（不在筛选集合）：筛选宫格内无题号高亮（不误标）', f.grid.classes.every((c) => !/ring-2/.test(c)), JSON.stringify(f.grid.classes.map((c) => /ring-2/.test(c))));
     R.ok('V14W-5.3 切题后统计行不变：已答 5 / 正确 3 / 错误 2 / 未做 0', JSON.stringify(f.statsSpans) === JSON.stringify(['已答 5', '正确 3', '错误 2', '未做 0']), JSON.stringify(f.statsSpans));
+
+    await closeSheet(page);
+    await openSheet(page);
+    f = await filterInfo(page);
+    R.ok('V14W-5.3b 关闭答题卡再打开：onlyWrong 保留开启（aria=true），宫格仍只有 3、5', f.aria === 'true' && f.grid.count === 2 && f.grid.labels.join(',') === '3,5', JSON.stringify({ aria: f.aria, labels: f.grid.labels }));
 
     const cl = await clickChip(page);
     f = await filterInfo(page);

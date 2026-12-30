@@ -36,6 +36,8 @@ import { EmptyScopeError, createOrResumeSession, resolveResume, resolveResumeSha
 import { countScopeRecords, redoScopeProgress } from '../core/redo';
 import { buildExamDefaults, defaultTypeRatios } from '../core/exam';
 import { chaptersLabel } from '../core/scopeLabel';
+import { typeScopeOptions } from '../core/typeScope';
+import { patchPracticeState, readPracticeState } from '../core/uiMemory';
 import { getBank, getProgress, getQuestions, listActiveSessions, listSessionsByBank } from '../db/repo';
 import { formatDateTimeShort } from '../core/utils';
 import { MODE_DESC, MODE_LABEL, MODE_ORDER, TYPE_LABEL, TYPE_ORDER } from '../types/models';
@@ -175,18 +177,25 @@ export function PracticeSetupPage(): JSX.Element {
   const recentSessions = useLiveQuery(() => listSessionsByBank(bankId, 5), [bankId]) ?? [];
 
   const [sheet, setSheet] = useState<'none' | 'type' | 'chapter' | 'mode'>('none');
-  const [chapters, setChapters] = useState<string[]>(() => {
-    const c = searchParams.get('chapter');
-    return c ? [c] : [];
-  });
-  const [types, setTypes] = useState<string[]>(() => {
-    if (searchParams.has('type')) return [searchParams.get('type') ?? ''];
-    return [];
-  });
-  const [mode, setMode] = useState<PracticeMode>(() => {
-    const m = searchParams.get('mode');
-    return isPracticeMode(m) ? m : 'seq';
-  });
+  /**
+   * v1.7（C14）：三字段各自独立的优先级 —— URL 参数（`has()` 判存在，含空值）> 记忆 > 默认。
+   * `null` = URL 未带该参数（回退记忆）；`[]` = 带了空值（强制清空，PRD E3）。
+   */
+  const hasChapterParam = searchParams.has('chapter');
+  const hasTypeParam = searchParams.has('type');
+  const rawChapterParam = searchParams.get('chapter') ?? '';
+  const rawTypeParam = searchParams.get('type') ?? '';
+  const urlModeParam = searchParams.get('mode');
+  const urlChapters = hasChapterParam ? (rawChapterParam ? [rawChapterParam] : []) : null;
+  const urlTypes = hasTypeParam ? (rawTypeParam ? [rawTypeParam] : []) : null;
+  /** 页面记忆快照（只随 bankId 变；effect 内会重新读取，避免用陈旧值） */
+  const savedPractice = useMemo(() => readPracticeState(bankId), [bankId]);
+
+  const [chapters, setChapters] = useState<string[]>(() => urlChapters ?? savedPractice?.chapters ?? []);
+  const [types, setTypes] = useState<string[]>(() => urlTypes ?? savedPractice?.types ?? []);
+  const [mode, setMode] = useState<PracticeMode>(() =>
+    isPracticeMode(urlModeParam) ? urlModeParam : savedPractice?.mode ?? 'seq',
+  );
   const [shuffleToggle, setShuffleToggle] = useState(false);
   const [includeMastered, setIncludeMastered] = useState(false);
   const [examCfg, setExamCfg] = useState<ExamConfig | null>(null);
@@ -194,19 +203,38 @@ export function PracticeSetupPage(): JSX.Element {
   const [redoOpen, setRedoOpen] = useState(false);
   const [redoBusy, setRedoBusy] = useState(false);
 
-  // 切换题库 / URL 查询参数（?mode=&chapter=&type=）时按 URL 重新初始化；
+  // 切换题库 / URL 查询参数（?mode=&chapter=&type=）时逐字段「URL > 记忆 > 默认」重新初始化，
+  // 并按 PRD E1/E3 回写 / 清除记忆（只动 URL 带了的字段）；
   // 依赖查询串而非 bankId：同路由内深链切换（如从 ?chapter=… 跳到 ?mode=recite）也能生效
   const searchKey = searchParams.toString();
   useEffect(() => {
-    const ch = searchParams.get('chapter');
-    setChapters(ch ? [ch] : []);
-    setTypes(searchParams.has('type') ? [searchParams.get('type') ?? ''] : []);
+    const hasCh = searchParams.has('chapter');
+    const ch = searchParams.get('chapter') ?? '';
+    const hasTy = searchParams.has('type');
+    const ty = searchParams.get('type') ?? '';
     const m = searchParams.get('mode');
-    setMode(isPracticeMode(m) ? m : 'seq');
+    const mem = readPracticeState(bankId);
+
+    const nextCh = hasCh ? (ch ? [ch] : []) : mem?.chapters ?? [];
+    const nextTy = hasTy ? (ty ? [ty] : []) : mem?.types ?? [];
+    const nextMode = isPracticeMode(m) ? m : mem?.mode ?? 'seq';
+
+    setChapters(nextCh);
+    setTypes(nextTy);
+    setMode(nextMode);
     setShuffleToggle(false);
     setIncludeMastered(false);
     setExamCfg(null);
     setSheet('none');
+
+    // 回写记忆：URL 非空值 = 一次选择；URL 空值 = 清掉该项（E3）；未带的字段不动
+    if (hasCh || hasTy || isPracticeMode(m)) {
+      patchPracticeState(bankId, {
+        ...(hasCh ? { chapters: nextCh } : {}),
+        ...(hasTy ? { types: nextTy } : {}),
+        ...(isPracticeMode(m) ? { mode: nextMode } : {}),
+      });
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bankId, searchKey]);
 
@@ -225,6 +253,16 @@ export function PracticeSetupPage(): JSX.Element {
         return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
       });
   }, [bank]);
+
+  /** v1.7：题型弹层的「章节域」计数（只服务弹层；模拟考 / 权重仍吃整库 typeOptions，C2） */
+  const scopedTypeOptions = useMemo(
+    () => typeScopeOptions(questions ?? [], chapters, bank?.typeCounts),
+    [questions, chapters, bank?.typeCounts],
+  );
+  /** 「全部题型」计数：未选章节时保持 v1.6 的 bank.qcount，选章节时用范围内题数 */
+  const typeSheetTotal = scopedTypeOptions.scoped
+    ? scopedTypeOptions.total
+    : bank?.qcount ?? scopedTypeOptions.total;
 
   const filter: ScopeFilter = useMemo(() => {
     const f: ScopeFilter = {};
@@ -338,18 +376,36 @@ export function PracticeSetupPage(): JSX.Element {
     '操作不可撤销，确定继续吗？',
   ].join('\n');
 
+  /**
+   * v1.7（C14）：用户改动的唯一写入口 —— 改 state 并写 `medexam.ui.practice.<bankId>`。
+   * 选择类记忆（chapters / types / mode）只在用户动作与「非空 URL 参数」时写入。
+   */
+  const applyChapters = (next: string[]): void => {
+    setChapters(next);
+    patchPracticeState(bankId, { chapters: next });
+  };
+  const applyTypes = (next: string[]): void => {
+    setTypes(next);
+    patchPracticeState(bankId, { types: next });
+  };
+  const applyMode = (m: PracticeMode): void => {
+    setMode(m);
+    patchPracticeState(bankId, { mode: m });
+  };
+
   const toggleType = (type: string): void => {
-    setTypes((prev) => (prev.includes(type) ? prev.filter((t) => t !== type) : [...prev, type]));
+    applyTypes(types.includes(type) ? types.filter((t) => t !== type) : [...types, type]);
   };
 
   const toggleChapter = (nodeKey: string): void => {
-    setChapters((prev) => {
-      if (prev.includes(nodeKey)) return prev.filter((k) => k !== nodeKey);
-      const cleaned = prev.filter(
-        (k) => !(k === nodeKey || k.startsWith(`${nodeKey} / `) || nodeKey.startsWith(`${k} / `)),
-      );
-      return [...cleaned, nodeKey];
-    });
+    if (chapters.includes(nodeKey)) {
+      applyChapters(chapters.filter((k) => k !== nodeKey));
+      return;
+    }
+    const cleaned = chapters.filter(
+      (k) => !(k === nodeKey || k.startsWith(`${nodeKey} / `) || nodeKey.startsWith(`${k} / `)),
+    );
+    applyChapters([...cleaned, nodeKey]);
   };
 
   const updateExam = (patch: Partial<ExamConfig>): void => {
@@ -373,7 +429,7 @@ export function PracticeSetupPage(): JSX.Element {
   }, [examEffective, examTypeOptions]);
 
   const selectMode = (m: PracticeMode): void => {
-    setMode(m);
+    applyMode(m);
     setSheet('none');
     if (m === 'chapter' && chapters.length === 0) {
       setSheet('chapter');
@@ -779,26 +835,31 @@ export function PracticeSetupPage(): JSX.Element {
           </button>
         }
       >
-        <div className="space-y-2 pb-2">
+        <div className="space-y-2 pb-2" data-type-sheet="1">
           <button
             type="button"
-            onClick={() => setTypes([])}
+            data-type-option="all"
+            onClick={() => applyTypes([])}
             className={`flex w-full items-center justify-between rounded-xl border px-3 py-3 text-left transition ${
               types.length === 0 ? 'border-primary-500 bg-primary-50' : 'border-slate-200 bg-white active:bg-slate-50'
             }`}
           >
             <span>
               <span className="block text-[14px] font-medium text-slate-800">全部题型</span>
-              <span className="mt-0.5 block text-[11px] text-slate-400">不限题型，共 {bank?.qcount ?? 0} 题</span>
+              <span className="mt-0.5 block text-[11px] text-slate-400">
+                不限题型，共 <span data-type-count={typeSheetTotal}>{typeSheetTotal}</span> 题
+              </span>
             </span>
             {types.length === 0 ? <Check size={18} className="text-primary-600" /> : null}
           </button>
-          {typeOptions.map((opt) => {
+          {scopedTypeOptions.options.map((opt) => {
             const active = types.includes(opt.type);
+            const optKey = opt.type === '' ? 'blank' : opt.type;
             return (
               <button
                 key={opt.type || 'blank'}
                 type="button"
+                data-type-option={optKey}
                 onClick={() => toggleType(opt.type)}
                 className={`flex w-full items-center justify-between rounded-xl border px-3 py-3 text-left transition ${
                   active ? 'border-primary-500 bg-primary-50' : 'border-slate-200 bg-white active:bg-slate-50'
@@ -809,7 +870,8 @@ export function PracticeSetupPage(): JSX.Element {
                     {TYPE_LABEL[opt.type] ?? '未分类'}
                   </span>
                   <span className="mt-0.5 block text-[11px] text-slate-400">
-                    {opt.count} 题{opt.type === '' ? '（未标记题型）' : ''}
+                    <span data-type-count={opt.count}>{opt.count}</span> 题
+                    {opt.type === '' ? '（未标记题型）' : ''}
                   </span>
                 </span>
                 <span
@@ -834,7 +896,7 @@ export function PracticeSetupPage(): JSX.Element {
           <div className="flex gap-2">
             <button
               type="button"
-              onClick={() => setChapters([])}
+              onClick={() => applyChapters([])}
               className="h-11 flex-1 rounded-xl bg-slate-100 text-[14px] font-medium text-slate-600 transition active:scale-[0.98]"
             >
               全部章节
@@ -863,7 +925,7 @@ export function PracticeSetupPage(): JSX.Element {
         {chapters.length > 0 ? (
           <button
             type="button"
-            onClick={() => setChapters([])}
+            onClick={() => applyChapters([])}
             className="mt-2 text-[12px] text-slate-400 underline"
           >
             清空已选章节

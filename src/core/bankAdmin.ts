@@ -7,6 +7,7 @@ import type { Bank } from '../types/models';
 import { uid } from './utils';
 import { deleteBankCascade } from './quiz';
 import { restoreBuiltinBanks } from './seed';
+import { clearUiMemory, removeBankUiMemory } from './uiMemory';
 
 export interface CreateBankInput {
   name: string;
@@ -58,6 +59,8 @@ export async function renameBank(id: string, name: string): Promise<void> {
 /** 删除题库（级联删除题目/进度/流水/会话，并重算日统计） */
 export async function deleteBank(id: string): Promise<void> {
   await deleteBankCascade(id);
+  // v1.7：题库被删除 → 清掉该 bankId 的页面记忆（practice / bankDetail / wrong 桶）
+  removeBankUiMemory(id);
 }
 
 /** 恢复缺失的内置题库（已存在的跳过，不覆盖用户数据） */
@@ -83,6 +86,8 @@ export async function clearAllData(): Promise<void> {
       await db.kv.clear();
     },
   );
+  // v1.7：恢复出厂 → 清空全部 `medexam.ui.*` 页面记忆（唯一出口）
+  clearUiMemory();
 }
 
 /** 重算某库缓存（导入/删除题目后调用） */

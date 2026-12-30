@@ -27,6 +27,12 @@
 - **做题记录跨入口全局同步（v1.6）**：顺序 / 随机 / 快刷 / 章节 / 题型（及背题定位）共用 `progress` 全局已答记录——同一道题无论从大章节还是任意小章节进入，做过就显示已做（上次选项与对错、只读锁定，并提示「历史记录：上次答对/答错 · 重做可清空记录后重练」），没做就是未做；答题卡着色与统计行（已答 / 正确 / 错误 / 未做）及「只看错题」筛选同源采用合并口径，与题库详情章节进度条口径一致。**新建**会话自动定位到范围内第一道未做题（全部已做则从第 1 题起查看；继续已有会话不重定位）；快刷答对后自动跳到下一道未做；背题不接入已答态（仍直接给答案与解析，仅提示条追加「已做 x / N 题」）；错题、收藏、模拟考保持仅本次会话口径（错题/收藏可重刷、模拟考闭卷隔离）。完成总结新增「范围内已做 a / N 题」，本次无新作答时正确率位显示「—」。
 - **章节选择默认定位当前章节（v1.6）**：刷题设置页「选择章节（可多选）」弹层打开时，按当前已选章节（未选则按该库最近会话的章节范围）自动展开其全部上级章节并滚动到该章节位置；默认展开的节点点箭头一次即可收起（修复原先需点两次）。题库详情「章节目录」保持默认全部折叠、不自动展开不滚动。
 - **最近练习记录精确到小章节（v1.6）**：刷题设置页「最近练习记录」与首页「最近学习记录」卡片新增一行完整章节路径（如 `神经外科疾病 / 颅脑损伤`；多选 2 个显示 `A、B`，3 个及以上显示 `A、B 等 N 个章节`，未限章节显示 `全部章节`，单行截断并有完整提示），首页「继续练习」在会话有限定章节时也展示该路径。
+- **题型弹层按所选章节计数（v1.7）**：刷题设置页「选择题型」弹层中每个题型的数量改为**当前所选章节范围内**该题型的题数（未选章节时即整库），「全部题型」为范围总题数；整库存在但当前章节范围为 0 的题型仍展示并标「0 题」；模拟考题型权重弹层仍按整库统计。
+- **左右滑动切题（v1.7）**：答题页 `<main>` 区域支持左滑下一题、右滑上一题（水平位移 ≥ 60px 且 ≥ 1.5 倍垂直位移；触发后 300ms 内抑制误触；弹层打开、未就绪、多指时不触发）。滑动、底部按钮、跳题、快刷/自动跳转与错题重练共用同一套目标计算。
+- **只看错题连续切题（v1.7）**：答题卡勾选「只看错题」后，上一题 / 下一题 / 左右滑动 / 快刷自动跳转只在错题集合内连续切换（如错题为第 1、3 题，第 1 题下一题即第 3 题）；该方向没有更多错题时按钮禁用且不弹完成总结（快刷不再出现「即将结束本次练习」）。
+- **错题重练（v1.7，只内存、零写库）**：答题卡筛选行在已勾选「只看错题」且有错题时出现「错题重练」开关（模拟考、背题不提供）。开启后错题解除锁定可重新作答（单选/多选/快刷点选、简答自评），作答只写入页面内存临时答案，**不写**做题记录 / 错题本 / 每日统计 / 会话答案，不计入任何统计；原保存结果以「上次作答：答对/答错（你选了 X） · 本次重练不计入统计」保留展示；关闭重练、取消只看错题、切换答题模式或离开页面即清空临时答案并恢复原记录展示。重练期间导航同「只看错题」。
+- **页面状态记忆（v1.7，全局）**：进入下一层再返回时恢复上一页状态——① 刷题设置页按题库记忆「章节 / 题型 / 模式」选择（URL 显式参数优先；`?chapter=&type=&mode=seq` 这类空值参数表示强制清空对应记忆）；② 题库详情「章节目录」从子页面返回时恢复展开态，全局返回恢复页面滚动位置（答题页、成绩页始终回到顶部；最多保留最近 20 条）；③ 错题本记忆章节 / 题型 / 是否含已掌握筛选（按题库分桶）。记忆仅存本机 localStorage（`medexam.ui.*`），不进入备份文件，删除题库 / 清空数据时自动清理；整页刷新不误恢复答题页展开态。切题（上一题 / 下一题 / 滑动 / 跳题）后页面自动滚动回顶部。
+- **错题本章节选择改为章节树（v1.7）**：错题本「章节」筛选弹层与刷题设置页一致，按一级章节折叠展示，展开后显示二级章节（带各节点错题数），不再平铺全部二级章节。
 - **题目排序**（独立模块 `src/core/sorter.ts`，有单测）：按题库原始顺序；有题型标记时按 A1→A2→A3→A4→B→X→J 稳定排序；无标记完全不重排；部分标记时未标记保留原序并排在章末；章节练习只在所选章节内应用；随机只打乱顺序、不改题目与答案对应；A3 病例题、B 型共用选项题按材料成组，不拆散。
 - **答题页**：顶部（返回、章节、题型徽标、进度「第 x / N 题」）、共用材料 / 共用选项卡、题干（富文本 + 图片）、A–E 选项、提交判分（正确绿勾 / 错选红叉）、结果条、解析卡；单选 / X 型多选；简答题（textarea + 查看参考答案 + 自评对错并计入统计）；上一题 / 收藏 / 答题卡 / 下一题；答题卡跳题；5 档字号调节并持久化；退出自动保存进度。背题模式与快刷模式复用同一答题页（见上）。
 - **错题本**：答错自动收录（题干、正确答案、上次选择、错误次数、最近时间、所属科目章节），再次答错只累加次数不重复；顺序 / 随机错题练习、按科目 / 章节 / 题型筛选、标记已掌握、移出。
@@ -48,12 +54,14 @@ medexam/
 │  │                   exam(模拟考) stats(统计) importer/exporter(导入导出) backup autobackup(自动备份)
 │  │                   chapters richText(解析富文本) seed(内置题库写入) bankAdmin redo(重做)
 │  │                   sheetView(答题卡错题筛选) chapterProgress(章节进度聚合)
-│  │                   answerView(跨入口答案合并/首题定位) scopeLabel(范围章节文案) chapterFocus(章节展开定位) …
+│  │                   typeScope(章节域题型计数) quizNav(滑动判定/错题导航) uiMemory(页面状态记忆)
+│  │                   scrollMemory(滚动记忆) answerView(跨入口答案合并/首题定位/重练视图)
+│  │                   scopeLabel(范围章节文案) chapterFocus(章节展开定位) …
 │  ├─ db/              Dexie 数据库定义与仓储
 │  ├─ pages/           首页/题库/题库详情/刷题设置/答题/成绩/错题/收藏/统计/导入/我的/设置
 │  ├─ components/      通用组件（TabBar、Dialog、Sheet、答题卡、章节树、富文本…）
-│  ├─ hooks/ store/    React hooks 与全局上下文
-│  └─ core/__tests__/  Vitest 单元测试（23 个文件，303 条用例）
+│  ├─ hooks/ store/    React hooks（含 useScrollMemory 全局滚动记忆）与全局上下文
+│  └─ core/__tests__/  Vitest 单元测试（27 个文件，371 条用例）
 ├─ public/
 │  ├─ banks/           内置题库 JSON + manifest.json（由 scripts/build_banks.py 从导出资料生成）
 │  ├─ qimg/            题目图片
@@ -86,7 +94,7 @@ npm run preview      # 预览构建产物：http://localhost:4173
 ### 单元测试
 
 ```bash
-npm run test         # vitest run：23 个文件 303 条用例（排序/判分/范围/模拟考/导入导出/备份/自动备份/重做/共享进度/只看错题/章节进度条/记录同步合并/章节定位/范围文案等纯逻辑）
+npm run test         # vitest run：27 个文件 371 条用例（排序/判分/范围/模拟考/导入导出/备份/自动备份/重做/共享进度/只看错题/章节进度条/记录同步合并/章节定位/范围文案/章节域题型计数/滑动与错题导航/页面状态记忆/滚动记忆/重练视图等纯逻辑）
 npx tsc --noEmit     # 类型检查
 ```
 
@@ -112,9 +120,9 @@ npm run android:apk
 # 等价于：vite build && npx cap sync android && cd android && gradlew.bat assembleDebug
 ```
 
-产物：`medexam/android/app/build/outputs/apk/debug/app-debug.apk`（debug 签名，包名 `com.medexam.quiz`，`versionCode 2` / `versionName "1.1"`，约 15.8 MB，可直接侧载安装到安卓手机：传 APK 到手机 → 允许安装未知来源应用 → 安装）。**当前最终版**已复制到 **`medexam/release/medexam-v1.1.0-debug.apk`**（2026-12-27 16:46，15,842,843 字节，SHA-256 `1a527cfb1af8aaf91e1ef56933c305ecf6f13cb69f83c4a5741c4a8ed5f24ab7`；内含前端 `assets/index-AjQOB5Da.js` + `assets/index-hRln9DMn.css`，覆盖 v1.1 背题/快刷/题库详情布局、v1.2 自动备份、v1.3 重做与答题卡切换模式、v1.4 共享刷题进度与只看错题、v1.5 章节目录进度条、v1.6 做题记录跨入口同步与章节定位/最近记录章节路径）。历史包：`medexam/release/medexam-v1.2.0-debug.apk`（2026-12-21 内部迭代号构建，已过时，仅保留作历史）、`medexam/release/medexam-v1.0.0-debug.apk`。
+产物：`medexam/android/app/build/outputs/apk/debug/app-debug.apk`（debug 签名，包名 `com.medexam.quiz`，`versionCode 3` / `versionName "1.3"`，约 15.8 MB，可直接侧载安装到安卓手机：传 APK 到手机 → 允许安装未知来源应用 → 安装）。**当前最终版**已复制到 **`medexam/release/medexam-v1.3.0-debug.apk`**（2026-12-30 11:27，15,823,747 字节，SHA-256 `f4e3fe698c5f44d1f1b09e6d2d5dcb3a86966d80b0413c7d413152075725ec9a`；内含前端 `assets/public/assets/index-B3_VKqAn.js`（1,002,534 字节，SHA-256 `72987012fba5c6ebe08a414cd85bf01db11f90ccd8b3eb3383d163a0c6a10dd0`）+ `assets/public/assets/index-hRln9DMn.css`（未变），覆盖 v1.1 背题/快刷/题库详情布局、v1.2 自动备份、v1.3 重做与答题卡切换模式、v1.4 共享刷题进度与只看错题、v1.5 章节目录进度条、v1.6 做题记录跨入口同步与章节定位/最近记录章节路径、v1.7 题型范围计数/滑动切题/只看错题连续切题/错题重练/页面状态记忆/错题本章节树/切题回顶）。历史包：`medexam/release/medexam-v1.1.0-debug.apk`（v1.1 构建，15,842,843 字节，已过时，仅保留作历史）、`medexam/release/medexam-v1.2.0-debug.apk`（2026-12-21 构建，已过时）、`medexam/release/medexam-v1.0.0-debug.apk`。
 
-> 版本号说明：**应用内展示版本、`package.json`（1.1.0）与 APK（versionName 1.1 / versionCode 2）统一为 v1.1**（按用户要求）。README/文档中的 v1.2–v1.6 是内部需求迭代编号（对应各 PRD/ARCH/QA 文档），不代表应用版本号变化。应用完全离线，内置题库与图片都打进 APK 的 `assets/public/`。
+> 版本号说明：**应用内展示版本、`package.json`（1.3.0）与 APK（versionName 1.3 / versionCode 3）统一为 v1.3**（按用户要求；v1.2–v1.7 中只有 v1.3 实际升过应用版本号）。README/文档中的 v1.2、v1.4–v1.7 是内部需求迭代编号（对应各 PRD/ARCH/QA 文档），不代表应用版本号变化。应用完全离线，内置题库与图片都打进 APK 的 `assets/public/`。
 
 若换机器打包：安装 JDK 17 与 Android SDK（设置 `ANDROID_HOME` 或修改 `android/local.properties` 的 `sdk.dir`），移除/调整 `android/gradle.properties` 里的代理配置，执行 `npx cap sync android` 后用 Android Studio 打开 `android/` 或 `gradlew.bat assembleDebug`。
 
@@ -128,4 +136,4 @@ npm run android:apk
 - 简答题由用户自评对错，成绩与统计以自评为准；模拟考试只抽选择题。
 - 已知限制（P3，待后续版本修复）：答题页在「同一路由仅替换会话 id」时（仅手动改写 URL 可触达，正常页面跳转不存在此入口）会把上一个会话的当前题号写入新会话进度，界面显示不受影响。
 - APK 为 debug 签名，适合个人自用；如需上架或长期分发请自行生成正式签名（`android/app/build.gradle` 配置 signingConfigs 后 `assembleRelease`）。
-- 详细设计见 `docs/PRD.md`、`docs/ARCHITECTURE.md`、`docs/PRD-v1.1-背题快刷与章节优先.md`、`docs/PRD-v1.2-自动备份进度.md`、`docs/ARCH-v1.2-自动备份进度.md`、`docs/PRD-v1.3-重做与答题卡切换模式与版本号.md`、`docs/ARCH-v1.3-重做与答题卡切换模式与版本号.md`、`docs/PRD-v1.4-共享刷题进度与只看错题.md`、`docs/ARCH-v1.4-共享刷题进度与只看错题.md`、`docs/PRD-v1.5-章节目录进度条.md`、`docs/ARCH-v1.5-章节目录进度条.md`、`docs/PRD-v1.6-做题记录全局同步与章节定位.md`、`docs/ARCH-v1.6-做题记录全局同步与章节定位.md`、`docs/LEAD_NOTES.md`；测试与验收见 `docs/QA-PLAN.md`、`docs/QA-REPORT.md`、`docs/QA-REPORT-v1.1.md`、`docs/QA-REPORT-v1.2.md`、`docs/QA-REPORT-v1.3.md`、`docs/QA-REPORT-v1.4.md`、`docs/QA-REPORT-v1.5.md`、`docs/QA-REPORT-v1.6.md`。
+- 详细设计见 `docs/PRD.md`、`docs/ARCHITECTURE.md`、`docs/PRD-v1.1-背题快刷与章节优先.md`、`docs/PRD-v1.2-自动备份进度.md`、`docs/ARCH-v1.2-自动备份进度.md`、`docs/PRD-v1.3-重做与答题卡切换模式与版本号.md`、`docs/ARCH-v1.3-重做与答题卡切换模式与版本号.md`、`docs/PRD-v1.4-共享刷题进度与只看错题.md`、`docs/ARCH-v1.4-共享刷题进度与只看错题.md`、`docs/PRD-v1.5-章节目录进度条.md`、`docs/ARCH-v1.5-章节目录进度条.md`、`docs/PRD-v1.6-做题记录全局同步与章节定位.md`、`docs/ARCH-v1.6-做题记录全局同步与章节定位.md`、`docs/PRD-v1.7-答题体验增强与页面状态记忆.md`、`docs/ARCH-v1.7-答题体验增强与页面状态记忆.md`、`docs/LEAD_NOTES.md`；测试与验收见 `docs/QA-PLAN.md`、`docs/QA-REPORT.md`、`docs/QA-REPORT-v1.1.md`、`docs/QA-REPORT-v1.2.md`、`docs/QA-REPORT-v1.3.md`、`docs/QA-REPORT-v1.4.md`、`docs/QA-REPORT-v1.5.md`、`docs/QA-REPORT-v1.6.md`、`docs/QA-REPORT-v1.7.md`。

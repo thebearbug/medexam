@@ -9,7 +9,17 @@ const BASE = 'http://localhost:4173';
   const logs = [];
   page.on('console', m => { if (m.type() === 'error') logs.push(`[console] ${m.text()}`); });
   page.on('pageerror', e => logs.push('[pageerror] ' + e.message));
-  for (const [name, hash] of [['home', '/'], ['banks', '/banks'], ['stats', '/stats'], ['bank', '/bank/builtin-neike'], ['practice', '/practice/builtin-neike'], ['import', '/import']]) {
+  // v1.7：先清 medexam.ui.*，practice 用空 chapter/type 明确整库（页面记忆不影响布局测量）
+  await page.goto(BASE + '/#/', { waitUntil: 'domcontentloaded' });
+  await page.waitForTimeout(700);
+  await page.evaluate(() => {
+    try {
+      Object.keys(localStorage)
+        .filter((k) => k.startsWith('medexam.ui.'))
+        .forEach((k) => localStorage.removeItem(k));
+    } catch (e) { /* ignore */ }
+  });
+  for (const [name, hash] of [['home', '/'], ['banks', '/banks'], ['stats', '/stats'], ['bank', '/bank/builtin-neike'], ['practice', '/practice/builtin-neike?chapter=&type=&mode=seq'], ['import', '/import']]) {
     await page.goto(BASE + '/#' + hash, { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(1200);
     const m = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: innerWidth, sh: document.documentElement.scrollHeight, bodyW: document.body.getBoundingClientRect().width, rootW: document.getElementById('root')?.getBoundingClientRect().width }));

@@ -7,6 +7,44 @@
 const H = require('./qa_reg_v11_lib.cjs');
 const { L, sleep, snapshot, curQuiz, optStates, waitIndex, curIndex, openSheet, dialogText, closeSheet, homeMetrics, metricNum, makeRunner } = H;
 
+/* v1.7 兼容（PRD §6 清单 / ARCH §13.2）：旧脚本按「URL 参数即全部选择 / 无 UI 记忆」断言。
+   uiMemory 读顺序 = localStorage → 进程内镜像（mirror）→ 默认；同会话内只删 localStorage 不会清掉 mirror，
+   因此这里把 medexam.ui.* 改写成「中性记忆」（practice: 全章/全题型/顺序；bankDetail/scroll/wrong: {}），
+   等价于旧版「无记忆」基线，且对同一 JS 上下文立即生效。 */
+(() => {
+  if (typeof L === 'undefined' || !L || typeof L.go !== 'function' || L.go.__v17ui) return;
+  const raw = L.go.bind(L);
+  const wrapped = async (page, hash, waitMs) => {
+    try {
+      if (page && !page.isClosed()) {
+        await page.evaluate(() => {
+          try {
+            const ls = window.localStorage;
+            const keys = [];
+            for (let i = 0; i < (ls.length || 0); i += 1) keys.push(ls.key(i));
+            for (const k of keys) {
+              if (!k || !k.startsWith('medexam.ui.')) continue;
+              if (k.startsWith('medexam.ui.practice.')) {
+                ls.setItem(k, '{"chapters":[],"types":[],"mode":"seq"}');
+              } else if (k.startsWith('medexam.ui.bankDetail.')) {
+                ls.setItem(k, '{}');
+              } else if (k === 'medexam.ui.wrong' || k === 'medexam.ui.scroll') {
+                ls.setItem(k, '{}');
+              } else {
+                ls.removeItem(k);
+              }
+            }
+          } catch (e) { /* ignore */ }
+        });
+      }
+    } catch (e) { /* ignore */ }
+    return raw(page, hash, waitMs);
+  };
+  wrapped.__v17ui = true;
+  L.go = wrapped;
+})();
+
+
 const enc = encodeURIComponent;
 const CH = '呼吸系统疾病'; // 内科学顶层章节（1405 题；A1=535）
 const NEIKE = 'builtin-neike';

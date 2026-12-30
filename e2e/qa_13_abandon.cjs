@@ -10,7 +10,17 @@ const BASE = 'http://localhost:4173';
   page.on('console', m => { if (m.type() === 'error') logs.push(`[console] ${m.text()}`); });
   page.on('pageerror', e => logs.push('[pageerror] ' + e.message));
   page.on('response', r => { if (r.status() >= 400) logs.push(`[http ${r.status()}] ${r.url()}`); });
-  await page.goto(BASE + '/#/practice/builtin-quanke?mode=exam', { waitUntil: 'domcontentloaded' });
+  // v1.7：先清 medexam.ui.*，并用空 chapter/type 明确「整库」范围
+  await page.goto(BASE + '/#/', { waitUntil: 'domcontentloaded' });
+  await page.waitForTimeout(600);
+  await page.evaluate(() => {
+    try {
+      Object.keys(localStorage)
+        .filter((k) => k.startsWith('medexam.ui.'))
+        .forEach((k) => localStorage.removeItem(k));
+    } catch (e) { /* ignore */ }
+  });
+  await page.goto(BASE + '/#/practice/builtin-quanke?chapter=&type=&mode=exam', { waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(1800);
   console.log('setup url', page.url());
   const start = page.getByRole('button', { name: /开始模拟考试/ }).first();

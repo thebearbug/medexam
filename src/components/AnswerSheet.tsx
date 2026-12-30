@@ -70,6 +70,13 @@ export interface AnswerSheetProps {
   onlyWrong?: boolean;
   /** 切换「只看错题」开关（不传则不响应；不落库、不关弹层、不 Toast） */
   onToggleOnlyWrong?: () => void;
+  /**
+   * v1.7：错题重练开关态（受控，父组件持有；缺省 false）。
+   * ⚠️ 重练答案不进本组件的统计 / 宫格（`answers` 仍为合并口径）。
+   */
+  retryOn?: boolean;
+  /** v1.7：切换错题重练；不传 → 不渲染重练按钮 */
+  onToggleRetry?: () => void;
   onJump: (index: number) => void;
 }
 
@@ -81,6 +88,8 @@ export function AnswerSheet({
   recite = false,
   onlyWrong = false,
   onToggleOnlyWrong,
+  retryOn = false,
+  onToggleRetry,
   onJump,
 }: AnswerSheetProps): JSX.Element {
   let answered = 0;
@@ -157,6 +166,22 @@ export function AnswerSheet({
           <span className="whitespace-nowrap text-[11px] text-slate-400">
             错题 {wrongCount} 题 · 共 {total} 题
           </span>
+          {/* v1.7（C11）：必须是本 div 的最后一个子节点（在右侧小字 span 之后） */}
+          {onlyWrong && !recite && wrongCount > 0 && onToggleRetry ? (
+            <button
+              type="button"
+              data-action="retry-wrong"
+              aria-pressed={retryOn}
+              onClick={() => onToggleRetry()}
+              className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-full border px-3 py-1 text-[12px] font-medium leading-none transition active:scale-95 ${
+                retryOn
+                  ? 'border-primary-600 bg-primary-600 text-white'
+                  : 'border-slate-200 bg-white text-slate-600'
+              }`}
+            >
+              错题重练
+            </button>
+          ) : null}
         </div>
       ) : null}
 

@@ -56,6 +56,44 @@ const {
   clickRestoreItem,
 } = H;
 
+/* v1.7 兼容（PRD §6 清单 / ARCH §13.2）：旧脚本按「URL 参数即全部选择 / 无 UI 记忆」断言。
+   uiMemory 读顺序 = localStorage → 进程内镜像（mirror）→ 默认；同会话内只删 localStorage 不会清掉 mirror，
+   因此这里把 medexam.ui.* 改写成「中性记忆」（practice: 全章/全题型/顺序；bankDetail/scroll/wrong: {}），
+   等价于旧版「无记忆」基线，且对同一 JS 上下文立即生效。 */
+(() => {
+  if (typeof L === 'undefined' || !L || typeof L.go !== 'function' || L.go.__v17ui) return;
+  const raw = L.go.bind(L);
+  const wrapped = async (page, hash, waitMs) => {
+    try {
+      if (page && !page.isClosed()) {
+        await page.evaluate(() => {
+          try {
+            const ls = window.localStorage;
+            const keys = [];
+            for (let i = 0; i < (ls.length || 0); i += 1) keys.push(ls.key(i));
+            for (const k of keys) {
+              if (!k || !k.startsWith('medexam.ui.')) continue;
+              if (k.startsWith('medexam.ui.practice.')) {
+                ls.setItem(k, '{"chapters":[],"types":[],"mode":"seq"}');
+              } else if (k.startsWith('medexam.ui.bankDetail.')) {
+                ls.setItem(k, '{}');
+              } else if (k === 'medexam.ui.wrong' || k === 'medexam.ui.scroll') {
+                ls.setItem(k, '{}');
+              } else {
+                ls.removeItem(k);
+              }
+            }
+          } catch (e) { /* ignore */ }
+        });
+      }
+    } catch (e) { /* ignore */ }
+    return raw(page, hash, waitMs);
+  };
+  wrapped.__v17ui = true;
+  L.go = wrapped;
+})();
+
+
 const BANK = 'builtin-neike';
 const CH_A = '循环系统疾病 / 心血管神经症'; // 5 题 A1
 const CH_B = '呼吸系统疾病 / 绪论'; // 2 题 A1
@@ -266,7 +304,7 @@ const sameC = (a, b) => JSON.stringify(sessCount(a)) === JSON.stringify(sessCoun
   await L.waitText(page, /今日已答/, 20000);
   const distInfo = await page.evaluate(() => [...document.querySelectorAll('script[src]')].map((s) => s.getAttribute('src')));
   R.info(`被测 dist 脚本：${JSON.stringify(distInfo)}`);
-  R.ok('V14S-0 被测构建为当前构建 dist（v1.6：index-AjQOB5Da.js）[v1.4 阶段为 index-PTIJ9RJm.js，构建升级仅换构建标识，不涉产品行为]', JSON.stringify(distInfo).includes('index-AjQOB5Da.js'), JSON.stringify(distInfo));
+  R.ok('V14S-0 被测构建为当前构建 dist（v1.7：index-B3_VKqAn.js）[v1.4 阶段为 index-PTIJ9RJm.js，构建升级仅换构建标识，不涉产品行为]', JSON.stringify(distInfo).includes('index-B3_VKqAn.js'), JSON.stringify(distInfo));
 
   /* ================================================================ */
   /* S1 顺序做 3 题（index=3）→ 切快刷继续同一会话                       */

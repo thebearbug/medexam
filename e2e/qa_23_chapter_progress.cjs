@@ -5,7 +5,7 @@
  *       父节点含子孙累计；分母=节点含子孙总题数；段序 红→绿→灰；段宽=题数/总数*100%。
  * 选择器（ARCH §7.1 固定）：行 [data-chapter-key]；右列 [data-chapter-stat]；进度条 [data-chapter-bar]；
  *       三段 [data-seg="wrong|correct|unanswered"]；title/aria = `<章节名>：已答 a / 共 b · 答对 c · 答错 d · 未答 e`
- * 环境：preview http://localhost:4173（v1.6 构建 index-AjQOB5Da.js），独立 profile e2e/.qa-v15-progress。
+ * 环境：preview http://localhost:4173（v1.7 构建 index-B3_VKqAn.js），独立 profile e2e/.qa-v15-progress。
  * 只读验收：不改业务代码；截图 qa-v15-01..10-*.png。
  */
 'use strict';
@@ -42,6 +42,44 @@ const {
   clickRestoreItem,
   readToasts,
 } = H;
+
+/* v1.7 兼容（PRD §6 清单 / ARCH §13.2）：旧脚本按「URL 参数即全部选择 / 无 UI 记忆」断言。
+   uiMemory 读顺序 = localStorage → 进程内镜像（mirror）→ 默认；同会话内只删 localStorage 不会清掉 mirror，
+   因此这里把 medexam.ui.* 改写成「中性记忆」（practice: 全章/全题型/顺序；bankDetail/scroll/wrong: {}），
+   等价于旧版「无记忆」基线，且对同一 JS 上下文立即生效。 */
+(() => {
+  if (typeof L === 'undefined' || !L || typeof L.go !== 'function' || L.go.__v17ui) return;
+  const raw = L.go.bind(L);
+  const wrapped = async (page, hash, waitMs) => {
+    try {
+      if (page && !page.isClosed()) {
+        await page.evaluate(() => {
+          try {
+            const ls = window.localStorage;
+            const keys = [];
+            for (let i = 0; i < (ls.length || 0); i += 1) keys.push(ls.key(i));
+            for (const k of keys) {
+              if (!k || !k.startsWith('medexam.ui.')) continue;
+              if (k.startsWith('medexam.ui.practice.')) {
+                ls.setItem(k, '{"chapters":[],"types":[],"mode":"seq"}');
+              } else if (k.startsWith('medexam.ui.bankDetail.')) {
+                ls.setItem(k, '{}');
+              } else if (k === 'medexam.ui.wrong' || k === 'medexam.ui.scroll') {
+                ls.setItem(k, '{}');
+              } else {
+                ls.removeItem(k);
+              }
+            }
+          } catch (e) { /* ignore */ }
+        });
+      }
+    } catch (e) { /* ignore */ }
+    return raw(page, hash, waitMs);
+  };
+  wrapped.__v17ui = true;
+  L.go = wrapped;
+})();
+
 
 const BANK = 'builtin-neike';
 const CH_TOP = '呼吸系统疾病'; // 1405 题（direct=0）
@@ -411,7 +449,7 @@ const diffRow = (a, b) => {
     css: [...document.querySelectorAll('link[rel="stylesheet"]')].map((l) => l.getAttribute('href')),
   }));
   R.info(`被测 dist：${JSON.stringify(distInfo)}`);
-  R.ok('V15-0.1 被测构建为 v1.6 dist（index-AjQOB5Da.js）', JSON.stringify(distInfo.js).includes('index-AjQOB5Da.js'), JSON.stringify(distInfo.js));
+  R.ok('V15-0.1 被测构建为 v1.7 dist（index-B3_VKqAn.js）', JSON.stringify(distInfo.js).includes('index-B3_VKqAn.js'), JSON.stringify(distInfo.js));
   R.ok('V15-0.2 被测样式为 v1.6（index-hRln9DMn.css）', JSON.stringify(distInfo.css).includes('index-hRln9DMn.css'), JSON.stringify(distInfo.css));
 
   /* ================================================================ */

@@ -1,7 +1,7 @@
 {
   "name": "medexam",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.3.0",
   "description": "医考智练 - 个人医学考试智能刷题平台（Android / Web）",
   "type": "module",
   "scripts": {

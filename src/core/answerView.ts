@@ -126,6 +126,26 @@ export function answerCellOf(
 }
 
 /**
+ * v1.7：重练答案 → AnswerCell（纯函数）。
+ * `ans === undefined` = 该题尚未重练（调用方应展示「可作答」态，返回 undefined）。
+ * judging（`correct === null` 且已选）/ correct / wrong 三态映射与 `answerCellOf` 完全一致；source 恒 'session'。
+ * 注意：`correct === null && selected === ''` 映射为 `unanswered`（避免把「清空的多选」当草稿）。
+ */
+export function retryCellOf(key: QKey, ans: SessionAnswer | undefined): AnswerCell | undefined {
+  if (!ans) return undefined;
+  const c = ans.correct;
+  const sel = ans.selected ?? '';
+  return {
+    key,
+    status: c === true ? 'correct' : c === false ? 'wrong' : sel !== '' ? 'judging' : 'unanswered',
+    selected: sel,
+    correct: c ?? null,
+    source: 'session',
+    ts: ans.ts ?? 0,
+  };
+}
+
+/**
  * 供 AnswerSheet 使用的**合并 answers 字典**（着色 + 统计行 + 只看错题，同源一致）。
  * - 仅遍历 items（不在会话范围内的 progress 行不注入）；
  * - 与 `answerCellOf` 逐题**完全同构**（同一题两者给出相同的 selected / correct）；

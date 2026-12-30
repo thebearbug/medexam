@@ -8,6 +8,7 @@ import {
   countStats,
   firstUnansweredIndex,
   nextOpenIndex,
+  retryCellOf,
   shouldMergeGlobal,
 } from '../answerView';
 import type { PracticeMode, ProgressRow, QKey, SessionAnswer } from '../../types/models';
@@ -366,5 +367,40 @@ describe('纯函数约定（不写库、不改入参）', () => {
     expect(src).not.toMatch(/from '\.\.\/db/);
     expect(src).not.toMatch(/repo/);
     expect(src).not.toMatch(/dexie/);
+  });
+});
+
+/**
+ * v1.7：错题重练的临时答案 → AnswerCell（纯函数，零写库）。
+ */
+describe('retryCellOf（v1.7 重练答案视图）', () => {
+  it('1. 未重练（undefined）→ undefined', () => {
+    expect(retryCellOf('k', undefined)).toBeUndefined();
+  });
+
+  it('2. 重练答对 → correct / source=session', () => {
+    expect(retryCellOf('k', { selected: 'A', correct: true, ts: 1 })).toEqual({
+      key: 'k',
+      status: 'correct',
+      selected: 'A',
+      correct: true,
+      source: 'session',
+      ts: 1,
+    });
+  });
+
+  it('3. 重练答错 → wrong', () => {
+    const cell = retryCellOf('k', { selected: 'A', correct: false, ts: 2 });
+    expect(cell?.status).toBe('wrong');
+    expect(cell?.correct).toBe(false);
+    expect(cell?.source).toBe('session');
+  });
+
+  it('4. 已选未判定 → judging；空选择 → unanswered（不把清空的多选当草稿）', () => {
+    expect(retryCellOf('k', { selected: 'AB', correct: null, ts: 3 })?.status).toBe('judging');
+    const empty = retryCellOf('k', { selected: '', correct: null, ts: 3 });
+    expect(empty?.status).toBe('unanswered');
+    expect(empty?.selected).toBe('');
+    expect(empty?.correct).toBeNull();
   });
 });

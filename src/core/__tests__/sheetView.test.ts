@@ -1,12 +1,31 @@
 import { describe, expect, it } from 'vitest';
-import { countWrong, sheetRows } from '../sheetView';
-import type { QKey, SessionAnswer } from '../../types/models';
+import { countWrong, sheetRows, wrongIndexes, wrongIndexesMerged } from '../sheetView';
+import { buildMergedAnswers } from '../answerView';
+import type { ProgressRow, QKey, SessionAnswer } from '../../types/models';
 
 function ans(selected: string, correct: boolean | null, ts = 1, selfRated = false): SessionAnswer {
   return selfRated ? { selected, correct, ts, selfRated: true } : { selected, correct, ts };
 }
 
 const ITEMS: QKey[] = ['b1::1', 'b1::2', 'b1::3', 'b1::4', 'b1::5'];
+
+function prog(key: string, over: Partial<ProgressRow> = {}): ProgressRow {
+  return {
+    key,
+    bankId: 'b1',
+    attempts: 0,
+    correctCount: 0,
+    wrongCount: 0,
+    lastSelected: '',
+    lastCorrect: false,
+    lastTs: 0,
+    favorite: false,
+    favTs: 0,
+    inWrong: false,
+    mastered: false,
+    ...over,
+  };
+}
 
 describe('countWrong（本次会话错题数 M）', () => {
   it('只算 correct === false（含简答自评答错）；答对 / 未判定 / 未作答都不算', () => {
@@ -114,5 +133,53 @@ describe('v1.6 合并口径：只看错题与合并字典同源', () => {
     expect(rows.map((r) => r.index)).toEqual([3, 4]);
     expect(rows.map((r) => r.index + 1)).toEqual([4, 5]);
     expect(rows.length).toBe(countWrong(ITEMS, merged));
+  });
+});
+
+/**
+ * v1.7：错题下标集合（导航/滑动/重练的唯一口径）。
+ * 口径：`correct === false`（含简答自评答错），原始下标升序，与 sheetRows(..., true) 同源。
+ */
+describe('wrongIndexes / wrongIndexesMerged（v1.7 错题下标集合）', () => {
+  it('1. 会话口径 === sheetRows(items, answers, true).map(r => r.index)', () => {
+    const answers: Record<QKey, SessionAnswer> = {
+      'b1::1': ans('B', true),
+      'b1::2': ans('A', false),
+      'b1::3': ans('A', null),
+      'b1::4': ans('我是简答', false, 2, true),
+    };
+    expect(wrongIndexes(ITEMS, answers)).toEqual([1, 3]);
+    expect(wrongIndexes(ITEMS, answers)).toEqual(sheetRows(ITEMS, answers, true).map((r) => r.index));
+  });
+
+  it('2. 合并口径（会话无作答 + progress 历史错题）=== sheetRows(items, buildMergedAnswers(...), true)', () => {
+    const progressByKey = new Map<QKey, ProgressRow>();
+    progressByKey.set('b1::3', prog('b1::3', { attempts: 2, lastCorrect: false, lastSelected: 'A', lastTs: 5 }));
+    progressByKey.set('b1::5', prog('b1::5', { attempts: 1, lastCorrect: false, lastSelected: 'B', lastTs: 6 }));
+
+    const idx = wrongIndexesMerged(ITEMS, {}, progressByKey, true);
+    expect(idx).toEqual([2, 4]);
+
+    const merged = buildMergedAnswers(ITEMS, {}, progressByKey, true);
+    expect(idx).toEqual(sheetRows(ITEMS, merged, true).map((r) => r.index));
+  });
+
+  it('3. useGlobal=false → 只认会话答案（历史错题不入选）', () => {
+    const progressByKey = new Map<QKey, ProgressRow>();
+    progressByKey.set('b1::3', prog('b1::3', { attempts: 2, lastCorrect: false, lastSelected: 'A', lastTs: 5 }));
+    progressByKey.set('b1::5', prog('b1::5', { attempts: 1, lastCorrect: false, lastSelected: 'B', lastTs: 6 }));
+    const sessionAnswers: Record<QKey, SessionAnswer> = { 'b1::2': ans('A', false) };
+
+    expect(wrongIndexesMerged(ITEMS, sessionAnswers, progressByKey, false)).toEqual([1]);
+    expect(wrongIndexesMerged(ITEMS, sessionAnswers, progressByKey, true)).toEqual([1, 2, 4]);
+  });
+
+  it('4. 空 items / 全对 / 空 answers → []；judging（correct=null）不入选', () => {
+    expect(wrongIndexes([], { 'b1::1': ans('A', false) })).toEqual([]);
+    expect(wrongIndexesMerged([], { 'b1::1': ans('A', false) }, new Map(), true)).toEqual([]);
+    expect(wrongIndexes(ITEMS, {})).toEqual([]);
+    expect(wrongIndexes(ITEMS, { 'b1::1': ans('B', true), 'b1::2': ans('B', true) })).toEqual([]);
+    expect(wrongIndexes(ITEMS, { 'b1::1': ans('A', null) })).toEqual([]);
+    expect(wrongIndexesMerged(ITEMS, undefined, undefined, true)).toEqual([]);
   });
 });

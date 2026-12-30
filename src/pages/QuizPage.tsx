@@ -41,14 +41,31 @@ import {
   buildMergedAnswers,
   countStats,
   nextOpenIndex,
+  retryCellOf,
   shouldMergeGlobal,
 } from '../core/answerView';
+import { nextInList, nextTarget, prevTarget, resolveSwipe, SWIPE_SUPPRESS_MS } from '../core/quizNav';
+import { wrongIndexesMerged } from '../core/sheetView';
+import { patchPracticeState } from '../core/uiMemory';
 import { formatClock, formatPercent } from '../core/utils';
 import { FONT_LABELS, FONT_SIZES, MODE_LABEL, TYPE_LABEL } from '../types/models';
 import type { QKey, Question, Session, SessionAnswer } from '../types/models';
 
 const EMPTY_ITEMS: string[] = [];
 const EMPTY_ANSWERS: Record<QKey, SessionAnswer> = {};
+/** 空下标数组常量（`onlyWrong === false` 时 wrongIdx 复用它，避免每次渲染新建数组） */
+const EMPTY_NUM: number[] = [];
+
+/** v1.7：切题回顶三件套（按钮 / 滑动 / 跳题 / 自动跳转 / 重练跳题全部走 goTo） */
+function scrollTopNow(): void {
+  try {
+    window.scrollTo(0, 0);
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+  } catch {
+    /* ignore */
+  }
+}
 
 type LoadState = 'loading' | 'ready' | 'missing' | 'finished';
 
@@ -75,6 +92,10 @@ export function QuizPage(): JSX.Element {
   const [switching, setSwitching] = useState(false);
   /** 答题卡「只看错题」筛选（页面内存态；离开答题页或换会话时重置为 false，不落库） */
   const [onlyWrong, setOnlyWrong] = useState(false);
+  /** v1.7 错题重练开关（页面内存态，不落库、不持久化） */
+  const [retryOn, setRetryOn] = useState(false);
+  /** v1.7 错题重练的临时作答（纯内存；**绝不写库**、不写 answers / answersRef） */
+  const [retryAnswers, setRetryAnswers] = useState<Record<QKey, SessionAnswer>>({});
 
   const cacheRef = useRef<Map<QKey, Question>>(new Map());
   const answersRef = useRef<Record<QKey, SessionAnswer>>({});
@@ -86,6 +107,15 @@ export function QuizPage(): JSX.Element {
   const examLockRef = useRef(false);
   /** 自动跳下一题定时器句柄（快刷 600ms / 设置 autoNext 1100ms 共用，必须可取消） */
   const autoNextTimerRef = useRef<number | null>(null);
+  /** v1.7：重练临时答案的 ref 镜像（与 state 同源，判分/提交瞬间读 ref 避免竞态） */
+  const retryAnswersRef = useRef<Record<QKey, SessionAnswer>>({});
+  const retryOnRef = useRef(false);
+  /** v1.7：错题下标集合（升序）的 ref 镜像，供触摸/定时器回调读取最新值 */
+  const wrongIdxRef = useRef<number[]>([]);
+  /** v1.7：滑动容器（`<main>`）与手势起点 / 误触抑制窗口 */
+  const mainRef = useRef<HTMLElement | null>(null);
+  const touchRef = useRef<{ x: number; y: number; id: number } | null>(null);
+  const suppressUntilRef = useRef(0);
 
   /** 取消待执行的自动跳转（手动切题 / 返回 / 弹层打开 / 卸载时调用） */
   const clearAutoNext = useCallback((): void => {
@@ -97,6 +127,11 @@ export function QuizPage(): JSX.Element {
 
   answersRef.current = answers;
   indexRef.current = index;
+  retryAnswersRef.current = retryAnswers;
+  retryOnRef.current = retryOn;
+
+  /** v1.7：滑动命中后的 300ms 误触抑制窗口（阻止 click 落到选项 / 提交 / 收藏 / 自评） */
+  const swipeBlocked = (): boolean => Date.now() < suppressUntilRef.current;
 
   const items = session?.items ?? EMPTY_ITEMS;
   const key = items[index] ?? '';
@@ -106,6 +141,25 @@ export function QuizPage(): JSX.Element {
   const reciteMode = session?.mode === 'recite';
   /** 快刷模式：单选点选即判分，答对自动下一题 */
   const quickMode = session?.mode === 'quick';
+  /**
+   * v1.7（C9）：重练仅当「只看错题」且非模拟考 / 非背题时真正生效。
+   * 取消「只看错题」后 retryActive 立刻为 false（与 toggleOnlyWrong 里的 clearRetry 双保险）。
+   */
+  const retryActive = retryOn && onlyWrong && !examMode && !reciteMode;
+
+  /** v1.7（C12）：清空重练态 —— 只清页面内存，不写库 */
+  const clearRetry = useCallback((): void => {
+    setRetryOn(false);
+    setRetryAnswers({});
+    retryAnswersRef.current = {};
+  }, []);
+
+  /** v1.7（C12-②）：只看错题开关；关闭即退出重练并清空临时答案 */
+  const toggleOnlyWrong = (): void => {
+    const nv = !onlyWrong;
+    setOnlyWrong(nv);
+    if (!nv) clearRetry();
+  };
   /** 答题卡分段控件当前选中值：quick→快刷、recite→背题、其余（含 random/chapter/type/wrong/fav）→顺序 */
   const switchValue: SheetModeValue =
     session?.mode === 'quick' ? 'quick' : session?.mode === 'recite' ? 'recite' : 'seq';
@@ -135,9 +189,14 @@ export function QuizPage(): JSX.Element {
   /**
    * 当前题的有效答案（v1.6 四级优先，O(1) 单题计算，不做全量字典）：
    * 会话已判定 → 全局已答 → 会话草稿 → 未做。
+   * v1.7（C9）：重练态下 `cell` 被 `retryCell` 屏蔽 —— 未重练的错题显示为「未作答可作答」。
    */
-  const cell = key ? answerCellOf(key, answers[key], progressMap?.get(key), mergeGlobal) : undefined;
-  // 背题模式永不进入"已判定"态；已判定（含历史记录）→ 锁定只读
+  const baseCell = key ? answerCellOf(key, answers[key], progressMap?.get(key), mergeGlobal) : undefined;
+  const retryCell = retryActive && key ? retryCellOf(key, retryAnswers[key]) : undefined;
+  const cell = retryActive ? retryCell : baseCell;
+  // 背题模式永不进入"已判定"态；已判定（含历史记录）→ 锁定只读。
+  // v1.7：重练态下 `cell === retryCell`，故本行等价于「只由 retryCell.correct !== null 决定」（C9），
+  // 且非重练路径与 v1.6 逐帧一致（源码契约回归锁 reciteNeutral.test.ts 依赖本行原文）。
   const judged = !examMode && !reciteMode && !!cell && (cell.status === 'correct' || cell.status === 'wrong');
   /**
    * 传给题目卡的「当前选中项」。
@@ -145,8 +204,9 @@ export function QuizPage(): JSX.Element {
    * 若把 selected 传下去，QuestionCard 会把上次所选的错误选项标红（违反验收 41「只应正确项绿、其余中性」）。
    */
   const selected = reciteMode ? '' : (cell?.selected ?? '');
-  /** 当前题答案来自全局历史记录（合并模式下已做过的题）：锁定只读 + 历史提示行 */
-  const isHistorical = !!cell && cell.source === 'progress' && !examMode && !reciteMode;
+  /** 当前题答案来自全局历史记录（合并模式下已做过的题）：锁定只读 + 历史提示行；重练态下隐藏 */
+  const isHistorical =
+    !!baseCell && baseCell.source === 'progress' && !examMode && !reciteMode && !retryActive;
 
   /**
    * 答题卡「合并答案字典」：只在答题卡打开时构建（C9 性能门控：2 万题不做常驻对象分配）。
@@ -156,6 +216,20 @@ export function QuizPage(): JSX.Element {
     () => (sheet === 'sheet' ? buildMergedAnswers(items, answers, progressMap, mergeGlobal) : EMPTY_ANSWERS),
     [sheet, items, answers, progressMap, mergeGlobal],
   );
+
+  /**
+   * v1.7（C5）：只读错题导航的下标集合 —— 合并口径 `correct === false` 的原始下标（升序）。
+   * ⚠️ 必须用 `wrongIndexesMerged` 逐题派生，**不能**读 `mergedAnswers`（它有答题卡打开的门控，关闭时为空）。
+   * 只在 onlyWrong 时计算（2 万题场景避免常驻 O(N) 遍历）。
+   */
+  const wrongIdx = useMemo(
+    () => (onlyWrong ? wrongIndexesMerged(items, answers, progressMap, mergeGlobal) : EMPTY_NUM),
+    [onlyWrong, items, answers, progressMap, mergeGlobal],
+  );
+  wrongIdxRef.current = wrongIdx;
+  /** 统一的上一题 / 下一题目标（按钮 / 滑动 / 自动跳转共用，C4） */
+  const nextIdx = nextTarget(items, wrongIdx, index, onlyWrong);
+  const prevIdx = prevTarget(items, wrongIdx, index, onlyWrong);
 
   /** 背题只读统计：items 中 progress.attempts > 0 的题数（无 progress 行按未做） */
   const reciteDone = useMemo(() => {
@@ -189,6 +263,10 @@ export function QuizPage(): JSX.Element {
     setLoadState('loading');
     setSession(null);
     setOnlyWrong(false);
+    // v1.7（C12-③）：会话 id 变化 → 退出重练并清空临时答案（纯内存）
+    setRetryOn(false);
+    setRetryAnswers({});
+    retryAnswersRef.current = {};
     (async () => {
       try {
         const s = await getSession(sessionId);
@@ -231,6 +309,7 @@ export function QuizPage(): JSX.Element {
         mountTsRef.current = Date.now();
         lastTsRef.current = Date.now();
         setLoadState('ready');
+        scrollTopNow(); // v1.7（C16b）：进入答题页恒置顶
       } catch {
         if (!cancelled) setLoadState('missing');
       }
@@ -342,6 +421,8 @@ export function QuizPage(): JSX.Element {
       setExplainOpen(false);
       lastTsRef.current = Date.now();
       void setSessionIndex(sessionId, ni).catch(() => undefined);
+      // v1.7（C16b）：切题回顶（覆盖按钮 / 滑动 / 跳题 / 快刷自动跳转 / 重练跳题）
+      scrollTopNow();
     },
     [session, sessionId, clearAutoNext],
   );
@@ -349,16 +430,16 @@ export function QuizPage(): JSX.Element {
   /**
    * 预约自动跳转（快刷答对 600ms / 普通模式 autoNext 1100ms）。
    * 回调执行前校验「当前题号仍等于创建时题号」，防止手动切题后幽灵跳转；
-   * `target < 0` 表示其后已无未做题 → 弹出完成总结。
+   * `target < 0` 表示其后已无未做题 → 弹完成总结（`onEnd === 'finish'`）或什么都不做（`'none'`，C7）。
    */
   const scheduleAutoNext = useCallback(
-    (delay: number, fromIndex: number, target: number): void => {
+    (delay: number, fromIndex: number, target: number, onEnd: 'finish' | 'none' = 'finish'): void => {
       clearAutoNext();
       autoNextTimerRef.current = window.setTimeout(() => {
         autoNextTimerRef.current = null;
         if (indexRef.current !== fromIndex) return;
         if (target < 0) {
-          setFinishOpen(true);
+          if (onEnd === 'finish') setFinishOpen(true);
           return;
         }
         goTo(target);
@@ -432,6 +513,54 @@ export function QuizPage(): JSX.Element {
     else navigate('/');
   };
 
+  /* ---------------- v1.7：错题重练（纯内存、零写库，C8） ---------------- */
+
+  /**
+   * 重练：本地判分（选择题），只写 `retryAnswers`。**不**写库、不写 answers/answersRef。
+   * 快刷单选点选即判（600ms）/ autoNext（1100ms）目标 = 下一道错题；无下一道错题 → 停在原地（不弹完成总结）。
+   */
+  const judgeRetryChoice = (sel: string): void => {
+    if (!session || !question || !retryActive || !sel) return;
+    const ts = Date.now();
+    const correct = isCorrect(sel, question.answer);
+    const nextAns = { ...retryAnswersRef.current, [key]: { selected: sel, correct, ts } };
+    retryAnswersRef.current = nextAns;
+    setRetryAnswers(nextAns);
+    lastTsRef.current = ts;
+    const fromIndex = indexRef.current;
+    const target = nextInList(wrongIdxRef.current, fromIndex);
+    if (quickMode) {
+      if (correct) scheduleAutoNext(600, fromIndex, target, 'none');
+    } else if (settings.autoNext) {
+      scheduleAutoNext(1100, fromIndex, target, 'none');
+    }
+  };
+
+  /** 重练：简答自评（本地），只写 `retryAnswers`。**不**写库、不写 answers/answersRef。 */
+  const judgeRetryEssay = (ok: boolean): void => {
+    if (!session || !question || !retryActive) return;
+    const raw = retryAnswersRef.current[key]?.selected ?? '';
+    if (!raw.trim()) {
+      show('请先填写你的答案，再进行自评', 'error');
+      return;
+    }
+    const ts = Date.now();
+    const nextAns = {
+      ...retryAnswersRef.current,
+      [key]: { selected: raw, correct: ok, ts, selfRated: true },
+    };
+    retryAnswersRef.current = nextAns;
+    setRetryAnswers(nextAns);
+    lastTsRef.current = ts;
+    const fromIndex = indexRef.current;
+    const target = nextInList(wrongIdxRef.current, fromIndex);
+    if (quickMode) {
+      if (ok) scheduleAutoNext(600, fromIndex, target, 'none');
+    } else if (settings.autoNext) {
+      scheduleAutoNext(1100, fromIndex, target, 'none');
+    }
+  };
+
   /**
    * 提交选择题答案（普通练习「提交答案」与快刷模式点选即提交同源）。
    * @param sel 选中的选项字母（如 'A' / 'AC'）
@@ -465,15 +594,19 @@ export function QuizPage(): JSX.Element {
         ts,
       });
       const total = session.items.length;
+      // v1.7（C7）：onlyWrong 时前进目标走错题集合，且其后无错题 ⇒ 不弹完成总结；否则与 v1.6 逐字一致
+      const target = onlyWrong
+        ? nextInList(wrongIdxRef.current, fromIndex)
+        : nextOpenIndex(items, answersRef.current, progressMap, mergeGlobal, fromIndex + 1);
+      const onEnd: 'finish' | 'none' = onlyWrong ? 'none' : 'finish';
       if (quickMode) {
         // 快刷：答对 → 600ms 后跳到「下一道未做」（跳过跨入口已做过的题）；其后无未做 → 完成总结。
         // 答错 → 停留看解析，不排程
         if (correct) {
-          const target = nextOpenIndex(items, answersRef.current, progressMap, mergeGlobal, fromIndex + 1);
-          scheduleAutoNext(600, fromIndex, target);
+          scheduleAutoNext(600, fromIndex, target, onEnd);
         }
-      } else if (settings.autoNext && fromIndex < total - 1) {
-        scheduleAutoNext(1100, fromIndex, fromIndex + 1);
+      } else if (settings.autoNext && (onlyWrong ? target >= 0 : fromIndex < total - 1)) {
+        scheduleAutoNext(1100, fromIndex, onlyWrong ? target : fromIndex + 1, onEnd);
       }
     } catch (e) {
       show(e instanceof Error ? e.message : '提交失败，请重试', 'error');
@@ -484,20 +617,52 @@ export function QuizPage(): JSX.Element {
   };
 
   const handleSubmit = async (): Promise<void> => {
+    if (swipeBlocked()) return; // v1.7：滑动命中后的 300ms 误触抑制
     if (!session || !question || judged || examMode || reciteMode) return;
     if (question.kind !== 'choice') return;
-    const sel = answersRef.current[key]?.selected ?? '';
+    const sel =
+      (retryActive ? retryAnswersRef.current[key]?.selected : answersRef.current[key]?.selected) ?? '';
     if (!sel) {
       show('请先选择答案', 'error');
+      return;
+    }
+    if (retryActive) {
+      judgeRetryChoice(sel);
       return;
     }
     await submitChoice(sel);
   };
 
   const handleSelect = (letter: string): void => {
+    if (swipeBlocked()) return; // v1.7：滑动命中后的 300ms 误触抑制（验收 69）
     if (!session || !question) return;
     if (reciteMode) return; // 背题模式选项不可点选
     if (judged) return;
+    if (retryActive) {
+      // v1.7 重练：只写 retryAnswers（零写库、不 debounce）
+      const cur = retryAnswersRef.current[key]?.selected ?? '';
+      const multi = question.type === 'X' || isMultiAnswer(question.answer);
+      if (quickMode && !multi) {
+        judgeRetryChoice(letter);
+        return;
+      }
+      let nextSel: string;
+      if (multi) {
+        const set = new Set(cur.split('').filter(Boolean));
+        if (set.has(letter)) set.delete(letter);
+        else set.add(letter);
+        nextSel = Array.from(set).sort().join('');
+      } else {
+        nextSel = cur === letter ? '' : letter;
+      }
+      const nextAns = {
+        ...retryAnswersRef.current,
+        [key]: { selected: nextSel, correct: null, ts: Date.now() },
+      };
+      retryAnswersRef.current = nextAns;
+      setRetryAnswers(nextAns);
+      return;
+    }
     // 已判定题不可改答案（用 ref 兜住 setState 尚未刷新时的连点）
     const already = answersRef.current[key];
     if (already && already.correct !== null) return;
@@ -528,6 +693,16 @@ export function QuizPage(): JSX.Element {
 
   const handleEssayChange = (text: string): void => {
     if (!session || !question) return;
+    if (retryActive) {
+      // v1.7 重练：草稿只写 retryAnswers（无 400ms 防抖写库）
+      const nextAns = {
+        ...retryAnswersRef.current,
+        [key]: { selected: text, correct: null, ts: Date.now() },
+      };
+      retryAnswersRef.current = nextAns;
+      setRetryAnswers(nextAns);
+      return;
+    }
     const nextAnswers = {
       ...answersRef.current,
       [key]: { selected: text, correct: null, ts: Date.now() },
@@ -546,12 +721,14 @@ export function QuizPage(): JSX.Element {
   const handleToggleEssayRef = async (): Promise<void> => {
     if (!session || !question) return;
     if (!essayRefOpen) {
-      const draft = answersRef.current[key]?.selected ?? '';
+      // v1.7：重练态草稿存在 retryAnswers 里，且不写库（不触发 saveSessionAnswer）
+      const draft =
+        (retryActive ? retryAnswersRef.current[key]?.selected : answersRef.current[key]?.selected) ?? '';
       if (!draft.trim()) {
         show('请先写下你的答案，再查看参考答案', 'error');
         return;
       }
-      if (draftTimerRef.current != null) {
+      if (!retryActive && draftTimerRef.current != null) {
         window.clearTimeout(draftTimerRef.current);
         draftTimerRef.current = null;
         await saveSessionAnswer(sessionId, key, draft, null).catch(() => undefined);
@@ -561,7 +738,12 @@ export function QuizPage(): JSX.Element {
   };
 
   const handleSelfRate = async (ok: boolean): Promise<void> => {
+    if (swipeBlocked()) return; // v1.7：滑动命中后的 300ms 误触抑制
     if (!session || !question || judged) return;
+    if (retryActive) {
+      judgeRetryEssay(ok);
+      return;
+    }
     const raw = answersRef.current[key]?.selected ?? '';
     if (!raw.trim()) {
       show('请先填写你的答案，再进行自评', 'error');
@@ -592,14 +774,18 @@ export function QuizPage(): JSX.Element {
         selfCorrect: ok,
       });
       const total = session.items.length;
+      // v1.7（C7）：与 submitChoice 同规则（onlyWrong → 错题集合目标 + 不弹完成总结）
+      const target = onlyWrong
+        ? nextInList(wrongIdxRef.current, fromIndex)
+        : nextOpenIndex(items, answersRef.current, progressMap, mergeGlobal, fromIndex + 1);
+      const onEnd: 'finish' | 'none' = onlyWrong ? 'none' : 'finish';
       if (quickMode) {
         // 快刷简答：自评答对 → 600ms 后跳到下一道未做；其后无未做 → 完成总结；自评答错 → 停留
         if (ok) {
-          const target = nextOpenIndex(items, answersRef.current, progressMap, mergeGlobal, fromIndex + 1);
-          scheduleAutoNext(600, fromIndex, target);
+          scheduleAutoNext(600, fromIndex, target, onEnd);
         }
-      } else if (settings.autoNext && fromIndex < total - 1) {
-        scheduleAutoNext(1100, fromIndex, fromIndex + 1);
+      } else if (settings.autoNext && (onlyWrong ? target >= 0 : fromIndex < total - 1)) {
+        scheduleAutoNext(1100, fromIndex, onlyWrong ? target : fromIndex + 1, onEnd);
       }
     } catch (e) {
       show(e instanceof Error ? e.message : '提交失败，请重试', 'error');
@@ -609,6 +795,7 @@ export function QuizPage(): JSX.Element {
   };
 
   const handleFavorite = async (): Promise<void> => {
+    if (swipeBlocked()) return; // v1.7：滑动命中后的 300ms 误触抑制
     if (!session || !question || examMode) return;
     try {
       const fav = await toggleFavorite(session.bankId, key);
@@ -638,6 +825,9 @@ export function QuizPage(): JSX.Element {
       setSession((prev) =>
         prev ? { ...prev, mode: next.mode, signature: next.signature, updatedAt: next.updatedAt } : prev,
       );
+      // v1.7（C12-④）：切模式成功 → 退出重练；并回写模式记忆（只写 mode，不动 chapters/types）
+      clearRetry();
+      patchPracticeState(session.bankId, { mode: target });
       setSheet('none');
       show(
         target === 'quick' ? '已切换为快刷模式' : target === 'recite' ? '已切换为背题模式' : '已切换为顺序练习',
@@ -655,6 +845,7 @@ export function QuizPage(): JSX.Element {
 
   const finishAndGo = async (to: string): Promise<void> => {
     clearAutoNext();
+    clearRetry(); // v1.7：防御性清理（正常不可达：完成后 loading / 离开）
     try {
       await flushElapsed();
       await finishSession(sessionId);
@@ -670,6 +861,12 @@ export function QuizPage(): JSX.Element {
   const handleNext = (): void => {
     clearAutoNext();
     if (!session) return;
+    if (onlyWrong) {
+      // v1.7（C5）：无更后错题 → no-op（不进完成总结 / 交卷确认）
+      const t = nextInList(wrongIdxRef.current, indexRef.current);
+      if (t >= 0) goTo(t);
+      return;
+    }
     if (isLast) {
       if (examMode) setExamConfirmOpen(true);
       else setFinishOpen(true);
@@ -677,6 +874,88 @@ export function QuizPage(): JSX.Element {
     }
     goTo(index + 1);
   };
+
+  /* ---------------- v1.7：错题重练开关 + 触摸滑动 ---------------- */
+
+  /** v1.7（C12-⑥）：兜底清理 —— 重练态失效条件一旦成立，立即退出重练并清空临时答案 */
+  useEffect(() => {
+    if (!retryOn) return;
+    if (onlyWrong && !examMode && !reciteMode) return;
+    clearRetry();
+  }, [retryOn, onlyWrong, examMode, reciteMode, clearRetry]);
+
+  /** v1.7（C11/C12）：答题卡「错题重练」按钮 */
+  const toggleRetry = (): void => {
+    if (retryOn) {
+      clearRetry();
+      return;
+    }
+    if (!onlyWrong || examMode || reciteMode) return;
+    if (wrongIdxRef.current.length === 0) return;
+    clearAutoNext();
+    setRetryAnswers({});
+    retryAnswersRef.current = {};
+    setRetryOn(true);
+    const cur = indexRef.current;
+    // 当前题不在错题集合 → 跳第一道错题
+    if (!wrongIdxRef.current.includes(cur)) goTo(wrongIdxRef.current[0]);
+  };
+
+  /** 弹层 / 对话框打开时不参与滑动手势 */
+  const overlayOpen = sheet !== 'none' || showInfo || finishOpen || examConfirmOpen || examAbandonOpen;
+  const swipeEnabled = loadState === 'ready' && !!session && !overlayOpen;
+  const swipeReady = loadState === 'ready' && !!session;
+
+  const onTouchStart = (e: React.TouchEvent<HTMLElement>): void => {
+    if (!swipeEnabled || e.touches.length !== 1) {
+      touchRef.current = null;
+      return;
+    }
+    const t = e.touches[0];
+    touchRef.current = { x: t.clientX, y: t.clientY, id: t.identifier };
+  };
+
+  const onTouchEnd = (e: React.TouchEvent<HTMLElement>): void => {
+    const s = touchRef.current;
+    touchRef.current = null;
+    if (!s || !swipeEnabled) return;
+    const t = e.changedTouches[0];
+    if (!t || t.identifier !== s.id) return; // 仅单指、且与起点同指
+    const dir = resolveSwipe(t.clientX - s.x, t.clientY - s.y);
+    if (dir === 'next') {
+      const n = nextTarget(items, wrongIdxRef.current, indexRef.current, onlyWrong);
+      if (n >= 0) goTo(n);
+    } else if (dir === 'prev') {
+      const p = prevTarget(items, wrongIdxRef.current, indexRef.current, onlyWrong);
+      if (p >= 0) goTo(p);
+    }
+  };
+
+  const onTouchCancel = (): void => {
+    touchRef.current = null;
+  };
+
+  /**
+   * v1.7：原生 `touchend`（passive:false）—— 命中阈值时只做两件事：
+   * ① `preventDefault()`（取消本次 tap 派生的 click，避免误选选项 / 误提交）；
+   * ② 置 300ms 抑制窗口（兜底）。
+   * 不在此处导航（避免双跳）：导航由 React 的 `onTouchEnd` 负责。
+   */
+  useEffect(() => {
+    const el = mainRef.current;
+    if (!el) return undefined;
+    const onNativeTouchEnd = (e: TouchEvent): void => {
+      const s = touchRef.current;
+      if (!s || e.changedTouches.length === 0) return;
+      const t = e.changedTouches[0];
+      if (t.identifier !== s.id) return;
+      if (resolveSwipe(t.clientX - s.x, t.clientY - s.y) === 'none') return;
+      e.preventDefault();
+      suppressUntilRef.current = Date.now() + SWIPE_SUPPRESS_MS;
+    };
+    el.addEventListener('touchend', onNativeTouchEnd, { passive: false });
+    return () => el.removeEventListener('touchend', onNativeTouchEnd as EventListener);
+  }, [swipeReady]);
 
   // ---------------- 渲染：异常 / 完成态 ----------------
   if (loadState === 'missing') {
@@ -890,16 +1169,32 @@ export function QuizPage(): JSX.Element {
       </header>
 
       <main
+        ref={mainRef}
         className="flex-1 px-4 pb-36 pt-3"
         data-merge-global={mergeGlobal ? '1' : '0'}
         data-answer-status={cell?.status ?? 'unanswered'}
+        data-swipe-area="1"
+        data-swipe-root="1"
+        data-retry-mode={retryActive ? '1' : '0'}
+        onTouchStart={onTouchStart}
+        onTouchEnd={onTouchEnd}
+        onTouchCancel={onTouchCancel}
       >
+        {/* v1.7：错题重练提示条（文案写死，仅重练生效时出现） */}
+        {retryActive ? (
+          <p
+            data-retry-banner="1"
+            className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-[12px] leading-relaxed text-amber-700"
+          >
+            错题重练中：本次作答不保存、不计入统计
+          </p>
+        ) : null}
         {reciteMode ? (
           <p className="mb-3 rounded-lg bg-primary-50 px-3 py-2 text-[12px] text-primary-700">
             背题模式：直接显示答案与解析，不计入答题统计 · 已做 {reciteDone} / {items.length} 题
           </p>
         ) : null}
-        {/* v1.6：历史记录提示行（答案来自全局 progress 记录且当前为合并模式） */}
+        {/* v1.6：历史记录提示行（答案来自全局 progress 记录且当前为合并模式）；重练态下隐藏（C10） */}
         {isHistorical && cell ? (
           <p
             data-answer-source="history"
@@ -909,6 +1204,17 @@ export function QuizPage(): JSX.Element {
             {cell.correct === true
               ? '历史记录：上次答对 · 重做可清空记录后重练'
               : '历史记录：上次答错 · 重做可清空记录后重练'}
+          </p>
+        ) : null}
+        {/* v1.7（C10）：原保存的错题结论（独立提示行，不改 QuestionCard） */}
+        {retryActive && !retryCell && baseCell && baseCell.correct !== null ? (
+          <p
+            data-retry-original={baseCell.correct ? 'correct' : 'wrong'}
+            data-original-selected={baseCell.selected}
+            className="mb-3 rounded-lg bg-slate-50 px-3 py-2 text-[12px] text-slate-500"
+          >
+            上次作答：{baseCell.correct ? '答对' : '答错'}
+            {baseCell.selected ? `（你选了 ${baseCell.selected}）` : ''} · 本次重练不计入统计
           </p>
         ) : null}
         {question ? (
@@ -937,11 +1243,20 @@ export function QuizPage(): JSX.Element {
             />
 
             {quickMode && judged && cell?.correct === true && cell?.source === 'session' ? (
-              <p className="mt-3 rounded-xl bg-green-50 px-3 py-2 text-center text-[12px] text-green-700">
-                {nextOpenIndex(items, answers, progressMap, mergeGlobal, index + 1) >= 0
-                  ? '回答正确，即将进入下一题…'
-                  : '回答正确，即将结束本次练习…'}
-              </p>
+              onlyWrong || retryActive ? (
+                // v1.7（C7/D6）：错题只看 / 重练下无更后错题时不渲染整行（也不新增文案）
+                nextIdx >= 0 ? (
+                  <p className="mt-3 rounded-xl bg-green-50 px-3 py-2 text-center text-[12px] text-green-700">
+                    回答正确，即将进入下一题…
+                  </p>
+                ) : null
+              ) : (
+                <p className="mt-3 rounded-xl bg-green-50 px-3 py-2 text-center text-[12px] text-green-700">
+                  {nextOpenIndex(items, answers, progressMap, mergeGlobal, index + 1) >= 0
+                    ? '回答正确，即将进入下一题…'
+                    : '回答正确，即将结束本次练习…'}
+                </p>
+              )
             ) : null}
 
             {!examMode && !reciteMode && question.kind === 'choice' && !judged && !(quickMode && !isMulti) ? (
@@ -985,8 +1300,11 @@ export function QuizPage(): JSX.Element {
         >
           <button
             type="button"
-            disabled={index <= 0}
-            onClick={() => goTo(index - 1)}
+            data-action="prev"
+            disabled={prevIdx < 0}
+            onClick={() => {
+              if (prevIdx >= 0) goTo(prevIdx);
+            }}
             className="flex h-11 w-[64px] shrink-0 flex-col items-center justify-center rounded-xl text-slate-600 transition active:bg-slate-100 disabled:opacity-35"
           >
             <ChevronLeft size={19} />
@@ -1014,8 +1332,12 @@ export function QuizPage(): JSX.Element {
           </button>
           <button
             type="button"
+            data-action="next"
+            disabled={onlyWrong && !isLast && nextIdx < 0}
             onClick={handleNext}
-            className="ml-auto flex h-11 flex-1 items-center justify-center gap-0.5 rounded-xl bg-primary-600 text-[14px] font-semibold text-white shadow-sm transition active:scale-[0.98]"
+            className={`ml-auto flex h-11 flex-1 items-center justify-center gap-0.5 rounded-xl text-[14px] font-semibold text-white transition active:scale-[0.98] ${
+              onlyWrong && !isLast && nextIdx < 0 ? 'bg-slate-300' : 'bg-primary-600 shadow-sm'
+            }`}
           >
             {isLast ? (examMode ? '交卷' : reciteMode ? '完成背题' : '完成练习') : '下一题'}
             {!isLast ? <ChevronRight size={18} /> : null}
@@ -1045,7 +1367,9 @@ export function QuizPage(): JSX.Element {
           exam={examMode}
           recite={reciteMode}
           onlyWrong={onlyWrong}
-          onToggleOnlyWrong={() => setOnlyWrong((v) => !v)}
+          onToggleOnlyWrong={toggleOnlyWrong}
+          retryOn={retryActive}
+          onToggleRetry={toggleRetry}
           onJump={(i) => {
             setSheet('none');
             goTo(i);

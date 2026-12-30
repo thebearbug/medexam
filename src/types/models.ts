@@ -78,10 +78,10 @@ export const SHARED_MODES: readonly PracticeMode[] = [
 
 /**
  * 应用版本号（展示用：带 v、无补丁号）。
- * 注意：与需求文档编号（PRD v1.1 / v1.2 / v1.3）不是同一序列，勿互相对齐。
+ * 注意：与需求文档编号（PRD v1.7）不是同一序列，勿互相对齐。
  * 包元数据 `package.json` 需为 `${APP_VERSION.slice(1)}.0`（由 version.test.ts 守护）。
  */
-export const APP_VERSION = 'v1.1';
+export const APP_VERSION = 'v1.3';
 
 /** 字号档位（px） */
 export const FONT_SIZES: readonly number[] = [14, 16, 18, 20, 22];
